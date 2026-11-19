@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 62,
+   "progress": 70,
    "tasks": [
     {
      "id": "T14.0",
@@ -517,14 +517,14 @@
     },
     {
      "id": "T14.6b",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T7 Walk-forward موحد: timestamps حقيقية + توحيد مسار traders/train",
      "details": [
       "_fetch_training_data تعيد timestamps",
       "نافذة متحركة زمنياً",
       "قراءة من T6"
      ],
-     "evidence": "",
+     "evidence": "T7: _fetch_training_data (main.py) timestamps حقيقية من bar_timestamp; WalkForwardTrainer بذرة 42 + فولز زمنية صارمة (اختبار val>train); المسار الموحد: traders يقرأ من training_dataset أولاً (_load_dataset_training_data) مع أعمدة OHLCV لـSL/TP — fallback Redis. tests/test_ml/test_walkforward_unified.py 3/3; full 286",
      "tests": [
       "نفس الرقم لنفس dataset_id"
      ]

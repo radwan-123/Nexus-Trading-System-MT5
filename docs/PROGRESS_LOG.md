@@ -163,3 +163,10 @@
 - dataset_id حتمي — إعادة البناء بنفس المدخلات = نفس الـid ونفس الأرقام (تحقق حي مزدوج).
 - builder: scripts/build_training_dataset.py (يقرأ OHLCV المنظف + محرك الإنتاج + عقد T4 + assert_class_minimum).
 - اختبار: tests/test_ml/test_training_dataset.py 2/2.
+
+## 2026-11-19 — P14/T14.6b (T7) مكتملة — Walk-forward موحد
+- `_fetch_training_data` (main.py): timestamps حقيقية للشمعة (bar_timestamp) بدل وقت الوصول — تحدد نافذة walk-forward الزمنية الحقيقية.
+- `WalkForwardTrainer`: بذرة 42 قبل كل تمرير + فولز زمنية صارمة (val.min() > train.max() اختبار).
+- **توحيد المسارين**: `_load_dataset_training_data` يقرأ من جدول training_dataset (T6) أولاً في مسار traders (NEXUS_TRAIN_DATASET_ID/أحدث dataset) مع أعمدة OHLCV الخام لـSL/TP — الـRedis fallback فقط عند غياب dataset.
+- جدول training_dataset اتسع بأعمدة o_open..o_volume وأعيد بناء المجموعات الثلاث (M5/M15/H1) بنفس dataset_id الحتمي.
+- اختبارات: test_walkforward_unified.py 3/3 — الحزمة الكاملة 286 passed.

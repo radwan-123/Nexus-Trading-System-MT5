@@ -733,6 +733,7 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
                 "close": close,
                 "timeframe": timeframe,
                 "bar_id": rec_bar_id or str(raw.get("bar_timestamp", "")),
+                "bar_timestamp": str(raw.get("bar_timestamp", "") or ts),
             }
         except Exception:
             logger.debug("Failed to accumulate feature history", exc_info=True)
@@ -846,7 +847,13 @@ async def _fetch_training_data(
                 record = json.loads(raw)
                 feats = record.get("features", {})
                 label = record.get("label")
-                ts = record.get("timestamp", "")
+                # T7: timestamps حقيقية للشمعة (وقت الـbar) وليس وقت الوصول —
+                # تحدّد نافذة walk-forward الزمنية الحقيقية.
+                ts = (
+                    record.get("bar_timestamp")
+                    or record.get("ohlcv_timestamp")
+                    or record.get("timestamp", "")
+                )
 
                 if not feats or label is None:
                     continue

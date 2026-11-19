@@ -127,7 +127,12 @@ def store_dataset(db_path: str, dataset_id: str, fhash: str, data_source: str,
                timestamp TIMESTAMP,
                y INTEGER,
                sample_weight DOUBLE,
-               horizon_bars INTEGER
+               horizon_bars INTEGER,
+               o_open DOUBLE,
+               o_high DOUBLE,
+               o_low DOUBLE,
+               o_close DOUBLE,
+               o_volume DOUBLE
            )"""
     )
     # أعمدة الميزات تُضاف مرة واحدة (أول dataset يحدد البنية)
@@ -135,7 +140,10 @@ def store_dataset(db_path: str, dataset_id: str, fhash: str, data_source: str,
     for fname in feature_names:
         col = f"f_{fname}"
         if col not in cols:
-            con.execute(f"ALTER TABLE training_dataset ADD COLUMN \"{col}\" DOUBLE")
+            con.execute(f'ALTER TABLE training_dataset ADD COLUMN "{col}" DOUBLE')
+    for ocol in ("o_open", "o_high", "o_low", "o_close", "o_volume"):
+        if ocol not in cols:
+            con.execute(f"ALTER TABLE training_dataset ADD COLUMN {ocol} DOUBLE")
     created_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
     # T6: بناء متجهي + إدراج جماعي عبر جدول مرحلي (executemany بطيء جداً هنا).
@@ -164,6 +172,12 @@ def store_dataset(db_path: str, dataset_id: str, fhash: str, data_source: str,
     })
     for fname in feature_names:
         stage_df[f"f_{fname}"] = data[fname].to_numpy(dtype="float64")
+    # T7: OHLCV الخام بجانب العينة (مسار traders يحتاجها لـ SL/TP)
+    stage_df["o_open"] = data["open"].to_numpy(dtype="float64")
+    stage_df["o_high"] = data["high"].to_numpy(dtype="float64")
+    stage_df["o_low"] = data["low"].to_numpy(dtype="float64")
+    stage_df["o_close"] = data["close"].to_numpy(dtype="float64")
+    stage_df["o_volume"] = data["volume"].to_numpy(dtype="float64")
     con.register("stage_df_view", stage_df)
     con.execute(f"INSERT INTO {stage} SELECT * FROM stage_df_view")
     con.execute(f"INSERT INTO training_dataset SELECT * FROM {stage}")
@@ -181,6 +195,7 @@ def main() -> None:
     ap.add_argument("--timeframe", default="M5")
     ap.add_argument("--db", default=os.getenv("NEXUS_DATASET_DB", str(ROOT / "data" / "nexus.duckdb")))
     ap.add_argument("--data-source", default="broker_files+live_duckdb")
+    ap.add_argument("--rebuild", action="store_true", help="حذف وصف dataset_id من جديد")
     args = ap.parse_args()
 
     names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
@@ -207,13 +222,13 @@ def main() -> None:
     finally:
         con.close()
 
-    if existing == len(data):
+    if existing == len(data) and not args.rebuild:
         print(f"dataset موجود مسبقاً — إعادة البناء حتمية: {ds_id}")
         summary = {"dataset_id": ds_id, "already_exists": True, "rows": int(existing), "distribution": dist,
                    "feature_schema_hash": fhash, "ts_min": ts_min, "ts_max": ts_max}
     else:
         if existing:
-            # إدراج جزئي من تشغيل قُتل — استبدال نظيف لنفس dataset_id
+            # استبدال نظيف لنفس dataset_id (إدراج جزئي من تشغيل قُتل، أو --rebuild)
             wcon = duckdb.connect(args.db)
             wcon.execute("DELETE FROM training_dataset WHERE dataset_id=?", [ds_id])
             wcon.execute("CHECKPOINT")

@@ -57,6 +57,8 @@ async def test_weights_not_duplicates(monkeypatch):
         return fr
 
     monkeypatch.setattr(tapi, "_get_redis", fake_get_redis)
+    # T7: مسار training_dataset يعمل أولًا — فرض مسار Redis لهذا الاختبار الوحدي.
+    monkeypatch.setenv("NEXUS_TRAIN_FORCE_REDIS", "1")
 
     data = await tapi._fetch_training_data([sym], ["M5"])
     assert data is not None

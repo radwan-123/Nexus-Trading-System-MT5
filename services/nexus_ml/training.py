@@ -78,6 +78,19 @@ class WalkForwardTrainer:
         sequences  : optional (N, seq_len, n_features) for LSTM.
         """
         self._fold_results.clear()
+
+        # T7: قابلية الإعادة — بذرة 42 قبل كل تمرير walk-forward.
+        import random
+        random.seed(42)
+        np.random.seed(42)
+        try:
+            import torch
+            torch.manual_seed(42)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(42)
+        except ImportError:
+            pass
+
         folds = self._generate_folds(timestamps)
 
         mlflow_available = self._setup_mlflow()

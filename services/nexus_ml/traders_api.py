@@ -1687,11 +1687,65 @@ async def _get_latest_features(
     return None
 
 
+def _load_dataset_training_data(symbol: str, timeframe: str,
+                                dataset_id: str | None = None):
+    """T7: قراءة التدريب من جدول training_dataset (T6) — المسار الموحد.
+
+    يعيد (X, y, ohlcv, feature_names, sample_weight, timestamps) أو None.
+    """
+    import duckdb
+    from pathlib import Path as _Path
+    db_path = os.getenv("NEXUS_DATASET_DB", str(_Path(__file__).resolve().parents[2] / "data" / "nexus.duckdb"))
+    try:
+        con = duckdb.connect(db_path, read_only=True)
+        tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+        if "training_dataset" not in tables:
+            con.close()
+            return None
+        if dataset_id:
+            row = con.execute(
+                "SELECT dataset_id FROM training_dataset WHERE dataset_id=? LIMIT 1", [dataset_id]
+            ).fetchone()
+        else:
+            row = con.execute(
+                """SELECT dataset_id FROM training_dataset
+                   WHERE feature_schema_hash IS NOT NULL
+                   ORDER BY created_at DESC LIMIT 1"""
+            ).fetchone()
+        if row is None:
+            con.close()
+            return None
+        ds_id = row[0]
+        df = con.execute(
+            f"""SELECT * FROM training_dataset WHERE dataset_id='{ds_id}' ORDER BY timestamp"""
+        ).df()
+        con.close()
+        if df.empty:
+            return None
+        fcols = [c for c in df.columns if c.startswith("f_")]
+        feat_names = [c[2:] for c in fcols]
+        X = df[fcols].to_numpy(dtype=np.float64)
+        y = df["y"].to_numpy(dtype=np.int64)
+        ohlcv = df[["o_open", "o_high", "o_low", "o_close", "o_volume"]].to_numpy(dtype=np.float64)
+        sw = df["sample_weight"].to_numpy(dtype=np.float64)
+        ts = df["timestamp"].astype("int64").to_numpy(dtype="datetime64[s]")
+        logger.info(
+            "training_source=dataset dataset_id=%s rows=%d", ds_id, len(X),
+        )
+        return X, y, ohlcv, feat_names, sw, ts
+    except Exception:
+        logger.warning("dataset training load failed — falling back to Redis", exc_info=True)
+        return None
+
+
 async def _fetch_training_data(
     symbols: list[str],
     timeframes: list[str],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], np.ndarray] | None:
     """Fetch historical data for training from Redis.
+
+    T7: إذا وُجد جدول training_dataset (T6) يُقرأ منه أولاً (المسار الموحد) —
+    والاّ يسقط إلى Redis.
 
     T5: الأوزان بأعمدة sample_weight بدل تكرار الصفوف:
     - nexus:features:history:{symbol} — M5 bar features (weight 1.0)
@@ -1700,6 +1754,17 @@ async def _fetch_training_data(
     """
     try:
         r = await _get_redis()
+
+        # T7: مسار training_dataset الموحد (يمكن فرض dataset_id عبر env).
+        wanted_ds = os.getenv("NEXUS_TRAIN_DATASET_ID", "") or None
+        ds_data = _load_dataset_training_data(
+            symbols[0] if symbols else "XAUUSD",
+            timeframes[0] if timeframes else "M5",
+            wanted_ds,
+        )
+        if ds_data is not None and os.getenv("NEXUS_TRAIN_FORCE_REDIS", "0") != "1":
+            X, y, ohlcv, feature_names, sample_weight, _ts = ds_data
+            return X, y, ohlcv, feature_names, sample_weight
 
         all_features: list[list[float]] = []
         all_labels: list[int] = []
