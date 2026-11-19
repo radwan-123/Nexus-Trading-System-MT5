@@ -34,6 +34,11 @@ from shared.constants import (
     ServiceName,
 )
 from shared.events import FeatureEvent, OHLCVEvent
+from shared.bar_contract import (
+    BAR_DEDUP_KEY_TPL,
+    BAR_DEDUP_TTL_SEC,
+    validate_ohlcv_bar,
+)
 from shared.models import SystemHealth
 
 from .indicators import calculate_all
@@ -318,6 +323,20 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
     if not symbol or not timeframe:
         return
 
+    # T3 عقد البيانات: dedup بالـ bar_id (ق19.4 حرفياً) — replay نفس الحدث
+    # (أو إعادة نشر نفس الشمعة) لا يُعالج مرة ثانية: SET NX EX 30d.
+    bar_id = data.get("bar_id", "")
+    bar_timestamp = data.get("bar_timestamp", "")
+    if bar_id:
+        dedup_key = BAR_DEDUP_KEY_TPL.format(bar_id=bar_id)
+        is_new = await r.set(dedup_key, "1", nx=True, ex=BAR_DEDUP_TTL_SEC)
+        if not is_new:
+            logger.info("features.duplicate_bar_skipped %s", bar_id)
+            return
+
+    # T3: تحقق صارم للشمعة الأخيرة قبل أي حساب (ق19.3).
+    # (الناشر يتحقق من حدث OHLCV؛ هنا نعيد التحقق من الشمعة المستخدمة فعلياً
+    # من الـ cache/الـ API لأنها قد تختلف عن الشمعة المنشورة في الحدث.)
     ohlcv_key = f"{CACHE_OHLCV_PREFIX}{symbol}:{timeframe}"
     raw = await r.get(ohlcv_key)
 
@@ -333,6 +352,12 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
 
     if not bars or len(bars) < 50:
         logger.warning("features.insufficient_data %s/%s bars=%d", symbol, timeframe, len(bars or []))
+        return
+
+    try:
+        validate_ohlcv_bar(bars[-1], context=f"features_input {symbol}:{timeframe}")
+    except ValueError as _ve:
+        logger.warning("features.invalid_bar_rejected %s/%s: %s", symbol, timeframe, _ve)
         return
 
     df = pd.DataFrame(bars)
@@ -392,6 +417,9 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
         "timeframe": timeframe,
         "features": features,
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        # T3: bar_id/bar_timestamp يمرّان مع الخصائص ليصلان لسجل التدريب.
+        "bar_id": bar_id,
+        "bar_timestamp": bar_timestamp,
         # F-02: raw bar carried alongside features so training records get a
         # complete OHLCV row (SL/TP/ATR targets need open/high/low/volume).
         "ohlcv": {
@@ -410,6 +438,8 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
         timeframe=timeframe,
         features={k: v for k, v in features.items() if isinstance(v, (int, float, str))},
         ohlcv=payload["ohlcv"],
+        bar_id=bar_id,
+        bar_timestamp=bar_timestamp,
     )
     await r.xadd(
         RedisStream.FEATURE_STREAM,

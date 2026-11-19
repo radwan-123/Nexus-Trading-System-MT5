@@ -668,7 +668,13 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
             # dropped per restart, which is the honest cost of avoiding a
             # past-looking label).
             key = (symbol, timeframe)
+            # T3: dedup ML history — رفض التسجيل إذا آخر bar مطابق (bar_id).
+            rec_bar_id = str(raw.get("bar_id", ""))
             pending = _pending_record_per_symbol.get(key)
+            if pending is not None and pending.get("bar_id") and rec_bar_id and pending["bar_id"] == rec_bar_id:
+                # نفس الشمعة أُعيد نشرها — لا تُسجل مرتين (عقد T3).
+                await _redis.xack(RedisStream.FEATURE_STREAM, CONSUMER_GROUP, msg_id)
+                return
             if (
                 pending is not None
                 and pending["close"] > 0
@@ -688,6 +694,7 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
                 "timestamp": ts,
                 "close": close,
                 "timeframe": timeframe,
+                "bar_id": rec_bar_id or str(raw.get("bar_timestamp", "")),
             }
         except Exception:
             logger.debug("Failed to accumulate feature history", exc_info=True)

@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 30,
+   "progress": 40,
    "tasks": [
     {
      "id": "T14.0",
@@ -464,14 +464,14 @@
     },
     {
      "id": "T14.2",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T3 عقد البيانات: bar_id + تحقق صارم + حارس سباق",
      "details": [
       "SET NX ex=30d",
       "high≥max(open,close)",
       "حارس timestamp"
      ],
-     "evidence": "",
+     "evidence": "shared/bar_contract.py (bar_id+validate_ohlcv_bar+race_guard+SET NX EX 30d) wired in nexus-data publisher, nexus-features consumer, nexus-ml history dedup; tests/test_data/test_bar_contract.py 15/15; full suite 265 passed",
      "tests": [
       "replay=عينة واحدة"
      ]

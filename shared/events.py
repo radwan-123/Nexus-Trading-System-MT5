@@ -87,6 +87,9 @@ class OHLCVEvent(Event):
     low: float = 0.0
     close: float = 0.0
     volume: float = 0.0
+    # T3: هوية الشمعة + وقت الشمعة الحقيقي (ليس وقت الإرسال).
+    bar_id: str = ""
+    bar_timestamp: str = ""
 
 
 class SignalEvent(Event):
@@ -105,6 +108,9 @@ class FeatureEvent(Event):
     features: dict[str, float | str] = Field(default_factory=dict)
     # F-02: raw completed bar accompanying the features (open/high/low/close/volume).
     ohlcv: dict[str, float] = Field(default_factory=dict)
+    # T3: bar_id مطابق لحدث OHLCV المصدر + وقت الشمعة.
+    bar_id: str = ""
+    bar_timestamp: str = ""
 
 
 # ── Agent Events ─────────────────────────────────────────────────────────────

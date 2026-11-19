@@ -136,3 +136,10 @@
 - **التِكات (عينة أسبوع):** 1,991,284 تيك (2026-10-01→07) في جدول ticks — سبريد حقيقي OneRoyal: وسيط 24 نقطة (0.24$) · avg 24.44 · p95 28 · min 21 · max 49.
 - سكربت دائم قابل لإعادة الاستخدام: scripts/import_broker_data.py · تقرير: docs/IMPORT_BROKER_T2.json.
 - التالي: T3 عقد البيانات (bar_id + dedup stream + تحقق صارم + حارس سباق).
+
+## 2026-11-19 — P14/T14.2 (T3) مكتملة — عقد البيانات
+- وحدة مركزية `shared/bar_contract.py`: `make_bar_id` (symbol:tf:timestamp_iso) + `validate_ohlcv_bar` (مفاتيح مطلوبة + isfinite + high≥max(open,close) + low≤min(open,close) → ValueError) + `race_guard_accept` (رفض ts ≤ آخر bar معالج) + قالب dedup `nexus:features:bar:{bar_id}` بـ SET NX EX 30d.
+- nexus-data: الناشر يتحقق صارماً + يبني bar_id/bar_timestamp + حارس سباق في الذاكرة لكل (symbol,tf).
+- nexus-features: dedup بـ SET NX (replay نفس الحدث = معالجة واحدة) + إعادة تحقق الشمعة المستخدمة فعلياً + bar_id يمر للـ FeatureEvent وpayload.
+- nexus-ml: رفض تسجيل سجل تدريب إذا آخر bar مطابق (bar_id).
+- اختبارات: test_bar_contract.py 15/15 (replay/validation/race/dedup/roundtrip عبر parse_event) — الحزمة الكاملة 265 passed.

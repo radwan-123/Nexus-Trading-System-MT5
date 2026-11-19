@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from shared.constants import RedisStream, SERVICE_PORTS, SUPPORTED_TIMEFRAMES
 from shared.events import TickEvent, OHLCVEvent
+from shared.bar_contract import make_bar_id, race_guard_accept, validate_ohlcv_bar
 from shared.models import Tick, OHLCV
 from shared.nexus_trades import strategy_from_comment as _strategy_from_comment
 from shared.redis_client import RedisClient
@@ -302,6 +303,9 @@ OHLCV_BAR_COUNT = int(os.getenv("NEXUS_OHLCV_BAR_COUNT", "300"))
 
 import json as _json
 
+# T3: آخر شمعة منشورة لكل (symbol, tf) — حارس السباق في الناشر.
+_last_published_bar_ts: dict[tuple[str, str], str] = {}
+
 async def _ohlcv_publisher() -> None:
     """Fetch full OHLCV history from MT5, cache in Redis, publish stream event.
 
@@ -335,6 +339,36 @@ async def _ohlcv_publisher() -> None:
                     await redis_client.r.set(cache_key, _json.dumps(bars_json), ex=3600)
 
                     last_bar = bars[-1]
+                    # T3 عقد البيانات: تحقق صارم قبل النشر + bar_id + حارس سباق.
+                    bar_ts_iso = last_bar.timestamp.isoformat()
+                    try:
+                        validate_ohlcv_bar(
+                            {
+                                "open": last_bar.open,
+                                "high": last_bar.high,
+                                "low": last_bar.low,
+                                "close": last_bar.close,
+                                "volume": last_bar.volume,
+                                "timestamp": bar_ts_iso,
+                            },
+                            context=f"ohlcv_publish {symbol}:{tf}",
+                        )
+                    except ValueError as _ve:
+                        await log.awarning(
+                            "ohlcv.invalid_bar_rejected", symbol=symbol, tf=tf,
+                            error=str(_ve), bar_ts=bar_ts_iso,
+                        )
+                        continue
+                    bar_id = make_bar_id(symbol, tf, bar_ts_iso)
+                    guard_key = (symbol, tf)
+                    if not race_guard_accept(bar_ts_iso, _last_published_bar_ts.get(guard_key)):
+                        # حدث قديم/متأخر (≤ آخر bar معالج) — تجاهل (ق19.4).
+                        await log.adebug(
+                            "ohlcv.stale_bar_skipped", symbol=symbol, tf=tf,
+                            bar_ts=bar_ts_iso, last=_last_published_bar_ts.get(guard_key),
+                        )
+                        continue
+                    _last_published_bar_ts[guard_key] = bar_ts_iso
                     await redis_client.publish_event(
                         RedisStream.OHLCV_STREAM,
                         OHLCVEvent(
@@ -346,6 +380,8 @@ async def _ohlcv_publisher() -> None:
                             low=last_bar.low,
                             close=last_bar.close,
                             volume=last_bar.volume,
+                            bar_id=bar_id,
+                            bar_timestamp=bar_ts_iso,
                         ),
                     )
                     consecutive_failures = 0
