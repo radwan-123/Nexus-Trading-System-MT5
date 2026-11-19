@@ -14,6 +14,7 @@ import os
 import sys
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +120,14 @@ _last_close_per_symbol: dict[str, float] = {}  # for label computation
 # training history AFTER the NEXT bar's close arrives, so the label is a true
 # forward-looking outcome (close[t+1] > close[t]) instead of describing the
 # bar that already produced the features.
+# F-01: pending record per (symbol, timeframe). A record is only pushed to the
+# training history AFTER the NEXT bar's close arrives, so the label is a true
+# forward-looking outcome (close[t+1] > close[t]) instead of describing the
+# bar that already produced the features.
 _pending_record_per_symbol: dict[tuple[str, str], dict[str, Any]] = {}
+# T4: أداة التوزيع اليومي في السجل (لا نقرأ كل مرة — مرة يومياً أو كل 500 تسمية).
+_label_dist_last_date: dict[str, str] = {}
+_label_dist_push_count = 0
 SIGNAL_COOLDOWN_SEC = int(os.getenv("NEXUS_ML_SIGNAL_COOLDOWN_SEC", "60"))
 
 # Auto-retrain config
@@ -501,6 +509,34 @@ async def _stream_consumer() -> None:
             await asyncio.sleep(5)
 
 
+async def _maybe_log_label_distribution(symbol: str, history_key: str) -> None:
+    """T4: توزيع labels يُنشر في السجل يومياً (أو كل 500 تسمية جديدة)."""
+    global _label_dist_push_count
+    _label_dist_push_count += 1
+    today = datetime.now(timezone.utc).date().isoformat()
+    due = (
+        _label_dist_last_date.get(symbol) != today
+        or _label_dist_push_count % 500 == 0
+    )
+    if not due:
+        return
+    _label_dist_last_date[symbol] = today
+    try:
+        items = await _redis.lrange(history_key, -1000, -1)
+        labels = [int(json.loads(r).get("label", -1)) for r in items if r]
+        labels = [l for l in labels if l in (0, 1)]
+        if not labels:
+            return
+        up = sum(1 for l in labels if l == 1)
+        n = len(labels)
+        logger.info(
+            "labels.daily_distribution symbol=%s n=%d up=%d(%.3f) down=%d(%.3f)",
+            symbol, n, up, up / n, n - up, (n - up) / n,
+        )
+    except Exception:
+        logger.debug("label distribution log failed", exc_info=True)
+
+
 async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
     assert _redis is not None and _ensemble is not None
 
@@ -688,6 +724,8 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
                 record = json.dumps(labeled)
                 await _redis.rpush(history_key, record)
                 await _redis.ltrim(history_key, -10000, -1)
+                # T4: توزيع labels يُنشر في السجل يومياً (أو كل 500 تسمية).
+                await _maybe_log_label_distribution(symbol, history_key)
             _pending_record_per_symbol[key] = {
                 "features": numeric_features,
                 "ohlcv": ohlcv,

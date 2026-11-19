@@ -143,3 +143,9 @@
 - nexus-features: dedup بـ SET NX (replay نفس الحدث = معالجة واحدة) + إعادة تحقق الشمعة المستخدمة فعلياً + bar_id يمر للـ FeatureEvent وpayload.
 - nexus-ml: رفض تسجيل سجل تدريب إذا آخر bar مطابق (bar_id).
 - اختبارات: test_bar_contract.py 15/15 (replay/validation/race/dedup/roundtrip عبر parse_event) — الحزمة الكاملة 265 passed.
+
+## 2026-11-19 — P14/T14.3 (T4) مكتملة — عقد Labels
+- `shared/label_contract.py`: LABEL_HORIZONS_BARS موثق مركزياً + future_return/future_label (ق19.7) + validate_labeled_record (future_timestamp > timestamp + الاتجاه متسق) + label_distribution + assert_class_minimum (رفض التدريب إذا أحد الاتجاهين < NEXUS_MIN_CLASS_SAMPLES=500) + drop_last_horizon.
+- scripts/train_traders_clean.py: التسمية عبر العقدة + استبعاد آخر HORIZON + طباعة التوزيع ورفض التدريب تحت الحد الأدنى.
+- nexus-ml: توزيع labels في السجل يومياً/كل 500 تسمية (labels.daily_distribution).
+- اختبارات: test_label_contract.py 14/14 — الحزمة الكاملة 279 passed.

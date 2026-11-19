@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 40,
+   "progress": 50,
    "tasks": [
     {
      "id": "T14.0",
@@ -478,12 +478,12 @@
     },
     {
      "id": "T14.3",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T4 عقد Labels: HORIZON + توزيع log + حارس توازن",
      "details": [
       "اختبار unit ق19.7"
      ],
-     "evidence": "",
+     "evidence": "shared/label_contract.py (HORIZON موثق + future_return + ق19.7 validate + assert_class_minimum 500 + drop_last_horizon) wired in scripts/train_traders_clean.py + daily distribution log in nexus-ml; tests/test_ml/test_label_contract.py 14/14; full 279 passed",
      "tests": [
       "اختبار مؤتمت"
      ]

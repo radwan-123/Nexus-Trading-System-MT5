@@ -30,6 +30,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from services.nexus_features.indicators import calculate_all  # noqa: E402
+from shared.label_contract import (  # noqa: E402  (T4 عقد Labels)
+    LABEL_HORIZONS_BARS,
+    assert_class_minimum,
+    drop_last_horizon,
+    future_label,
+    label_distribution,
+)
 
 import importlib.util
 _spec = importlib.util.spec_from_file_location("train_baseline", ROOT / "scripts" / "train_baseline.py")
@@ -49,14 +56,19 @@ def build_dataset(symbol: str, timeframe: str) -> tuple[np.ndarray, np.ndarray, 
     if missing:
         raise RuntimeError(f"feature engine missing columns: {missing}")
 
-    # Future 1-bar label: 1 if close[t+1] > close[t] (drop the last row —
-    # it has no completed future).
+    # Future 1-bar label (ق19.7): 1 إذا close[t+1] > close[t] — عبر عقد T4.
+    # آخر LABEL_HORIZONS_BARS["live_history"] صفوف تُستبعد (لا مستقبل لتسميتها).
+    horizon = LABEL_HORIZONS_BARS["live_history"]
     close = feats["close"].to_numpy()
     label = np.zeros(len(feats), dtype=np.int8)
-    label[:-1] = (close[1:] > close[:-1]).astype(np.int8)
+    label[:-horizon] = np.array(
+        [future_label(close[i], close[i + horizon]) for i in range(len(close) - horizon)],
+        dtype=np.int8,
+    )
     feats["label"] = label
 
-    data = feats.dropna(subset=["label"] + feat_cols).iloc[:-1].reset_index(drop=True)
+    keep_n = drop_last_horizon(len(feats), horizon)
+    data = feats.dropna(subset=["label"] + feat_cols).iloc[:keep_n].reset_index(drop=True)
 
     X = data[feat_cols].to_numpy(dtype=np.float64)
     y = data["label"].to_numpy(dtype=np.int64)
@@ -73,6 +85,10 @@ def main() -> None:
     args = ap.parse_args()
 
     X, y, ohlcv, feat_cols = build_dataset(args.symbol, args.timeframe)
+    # T4: التوزيع يُطبع دائماً + رفض التدريب إذا أحد الاتجاهين < الحد الأدنى.
+    dist = label_distribution(y)
+    print(f"label distribution: {json.dumps(dist)}")
+    assert_class_minimum(y)
     up_pct = float(np.mean(y == 1))
     print(f"dataset: {len(X)} rows | {len(feat_cols)} features | up_share={up_pct:.3f}")
     if len(X) < 500 or not (0.2 < up_pct < 0.8):
