@@ -1690,14 +1690,13 @@ async def _get_latest_features(
 async def _fetch_training_data(
     symbols: list[str],
     timeframes: list[str],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]] | None:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], np.ndarray] | None:
     """Fetch historical data for training from Redis.
 
-    Combines three sources with different weights:
-    - nexus:features:history:{symbol}  — M5 bar features (1×)
-    - recency boost: last 500 history records are duplicated (2× effective)
-    - nexus:features:outcomes:{symbol} — features captured at live trade entry,
-      repeated 5× so models learn from actual TP/SL results, not just direction.
+    T5: الأوزان بأعمدة sample_weight بدل تكرار الصفوف:
+    - nexus:features:history:{symbol} — M5 bar features (weight 1.0)
+    - recency boost: آخر 500 سجل بوزن 2.0 (بدون نسخ)
+    - nexus:features:outcomes:{symbol} — نتائج صفقات حية بوزن 5.0 (بدون نسخ)
     """
     try:
         r = await _get_redis()
@@ -1705,16 +1704,18 @@ async def _fetch_training_data(
         all_features: list[list[float]] = []
         all_labels: list[int] = []
         all_ohlcv: list[list[float]] = []
+        all_weights: list[float] = []
         feature_names: list[str] = []
 
         def _parse_record(
             raw: str,
             feature_names_ref: list[str],
-            repeat: int = 1,
-        ) -> tuple[list[list[float]], list[int], list[list[float]], list[str]]:
+            weight: float = 1.0,
+        ) -> tuple[list[list[float]], list[int], list[list[float]], list[float], list[str]]:
             feats_out: list[list[float]] = []
             labels_out: list[int] = []
             ohlcv_out: list[list[float]] = []
+            weights_out: list[float] = []
             try:
                 record = json.loads(raw)
                 feats = record.get("features", {})
@@ -1722,7 +1723,7 @@ async def _fetch_training_data(
                 ohlcv_d = record.get("ohlcv", {})
 
                 if not feats or label is None:
-                    return feats_out, labels_out, ohlcv_out, feature_names_ref
+                    return feats_out, labels_out, ohlcv_out, weights_out, feature_names_ref
 
                 if not feature_names_ref:
                     feature_names_ref = [k for k in feats.keys() if isinstance(feats[k], (int, float))]
@@ -1733,13 +1734,14 @@ async def _fetch_training_data(
                 lv = float(ohlcv_d.get("low", feats.get("low", 0)))
                 c = float(ohlcv_d.get("close", feats.get("close", 0)))
                 v = float(ohlcv_d.get("volume", feats.get("volume", 0)))
-                for _ in range(repeat):
-                    feats_out.append(row)
-                    labels_out.append(int(label))
-                    ohlcv_out.append([o, h, lv, c, v])
+                # T5: صف واحد بوزنه (لا تكرار 5× أو 2×).
+                feats_out.append(row)
+                labels_out.append(int(label))
+                ohlcv_out.append([o, h, lv, c, v])
+                weights_out.append(weight)
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
-            return feats_out, labels_out, ohlcv_out, feature_names_ref
+            return feats_out, labels_out, ohlcv_out, weights_out, feature_names_ref
 
         for symbol in symbols:
             # ── Historical bar features ──────────────────────────────────
@@ -1749,14 +1751,14 @@ async def _fetch_training_data(
             recency_start = max(0, total - 500)
 
             for idx, raw in enumerate(raw_list):
-                repeat = 2 if idx >= recency_start else 1
-                f, lb, ov, feature_names = _parse_record(raw, feature_names, repeat)
+                weight = 2.0 if idx >= recency_start else 1.0
+                f, lb, ov, w, feature_names = _parse_record(raw, feature_names, weight)
                 all_features.extend(f)
                 all_labels.extend(lb)
                 all_ohlcv.extend(ov)
+                all_weights.extend(w)
 
-            # ── Outcome-labelled records from live trades (5× weight) ────
-            # Normalize to canonical symbol so GOLD trades match XAUUSD outcomes
+            # ── Outcome-labelled records from live trades (weight 5.0) ───
             try:
                 from shared.asset_specs import get_asset_spec as _gspec
                 _canonical_sym = _gspec(symbol).symbol
@@ -1765,14 +1767,15 @@ async def _fetch_training_data(
             outcomes_key = f"nexus:features:outcomes:{_canonical_sym}"
             outcome_list = await r.lrange(outcomes_key, 0, -1)
             for raw in outcome_list:
-                f, lb, ov, feature_names = _parse_record(raw, feature_names, repeat=5)
+                f, lb, ov, w, feature_names = _parse_record(raw, feature_names, weight=5.0)
                 all_features.extend(f)
                 all_labels.extend(lb)
                 all_ohlcv.extend(ov)
+                all_weights.extend(w)
 
             if outcome_list:
                 logger.info(
-                    "Training data: %d outcome records (×5) loaded for %s",
+                    "Training data: %d outcome records (weight=5.0) loaded for %s",
                     len(outcome_list), symbol,
                 )
 
@@ -1782,8 +1785,9 @@ async def _fetch_training_data(
         X = np.array(all_features, dtype=np.float64)
         y = np.array(all_labels, dtype=np.int64)
         ohlcv = np.array(all_ohlcv, dtype=np.float64)
+        sample_weight = np.array(all_weights, dtype=np.float64)
 
-        return X, y, ohlcv, feature_names
+        return X, y, ohlcv, feature_names, sample_weight
 
     except Exception:
         logger.error("Failed to fetch training data", exc_info=True)
@@ -1812,7 +1816,7 @@ async def _run_training(
                     _training_status[mt] = False
                 return
 
-        X, y, ohlcv, feature_names = data
+        X, y, ohlcv, feature_names, sample_weight = data
 
         # Pass default symbol so pip_value is correctly inferred during training
         default_symbol = symbols[0] if symbols else os.getenv("STREAM_SYMBOLS", "XAUUSD").split(",")[0]
@@ -1831,6 +1835,7 @@ async def _run_training(
                 metrics = await asyncio.to_thread(
                     _train_and_backtest_sync,
                     trader, model_type, X, y, ohlcv, feature_names, default_symbol,
+                    sample_weight,
                 )
                 logger.info("Trader %s training complete: %s", model_type, metrics)
 
@@ -1853,6 +1858,7 @@ def _train_and_backtest_sync(
     ohlcv: np.ndarray,
     feature_names: list[str],
     default_symbol: str,
+    sample_weight: np.ndarray | None = None,
 ) -> dict:
     """Synchronous train + save + backtest for one trader.
 
@@ -1875,11 +1881,11 @@ def _train_and_backtest_sync(
             return {"skipped": "single_class", "n_classes": n_classes}
 
     if model_type == "ml":
-        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, symbol=default_symbol)
+        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, sample_weight=sample_weight, symbol=default_symbol)
     elif model_type == "dl":
-        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, epochs=30, symbol=default_symbol)
+        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, sample_weight=sample_weight, epochs=30, symbol=default_symbol)
     elif model_type == "rl":
-        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, n_epochs=15, symbol=default_symbol)
+        metrics = trader.train(X, y, ohlcv=ohlcv, feature_names=feature_names, sample_weight=sample_weight, n_epochs=15, symbol=default_symbol)
     else:
         return {}
 
@@ -1983,7 +1989,7 @@ def _generate_synthetic_data(
     y = np.zeros(n, dtype=np.int64)
     y[:-1] = (price[1:] > price[:-1]).astype(np.int64)
 
-    return X, y, ohlcv, feature_names
+    return X, y, ohlcv, feature_names, np.ones(n, dtype=np.float64)
 
 
 # ── RL Lifecycle Manager ─────────────────────────────────────────────────────

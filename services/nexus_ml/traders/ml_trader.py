@@ -106,9 +106,10 @@ class MLTrader(BaseModelTrader):
         X : (N, F) feature matrix (can include MTF features)
         y : (N,) binary labels — 1=UP, 0=DOWN
         ohlcv : (N, 5) — used to compute SL/TP targets if not provided
-        feature_names : column names for X
+        feature_names: column names for X
         sl_targets : (N,) precomputed SL pip distances, or None
         tp_targets : (N,) precomputed TP pip distances, or None
+        sample_weight : (N,) optional per-sample weights (T5) — passed to XGBoost.
         """
         t0 = time.time()
         metrics: dict[str, float] = {}
@@ -130,7 +131,11 @@ class MLTrader(BaseModelTrader):
                 "verbosity": 0,
             }
             self._dir_model = xgb.XGBClassifier(**dir_params)
-            self._dir_model.fit(X, y)
+            sw = kwargs.pop("sample_weight", None)
+            if sw is not None and len(sw) == len(y):
+                self._dir_model.fit(X, y, sample_weight=np.asarray(sw, dtype=np.float64))
+            else:
+                self._dir_model.fit(X, y)
 
             preds = self._dir_model.predict(X)
             train_acc = float(np.mean(preds == y))

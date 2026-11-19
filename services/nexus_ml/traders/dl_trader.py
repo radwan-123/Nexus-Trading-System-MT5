@@ -218,6 +218,14 @@ class DLTrader(BaseModelTrader):
         sl_train, sl_val = sl_targets[:n_train], sl_targets[n_train:]
         tp_train, tp_val = tp_targets[:n_train], tp_targets[n_train:]
 
+        # T5: per-sample weights (bar=1.0, recency=2.0, outcome=5.0) — no row
+        # duplication anywhere; weights follow their samples through all splits.
+        raw_sw = kwargs.get("sample_weight", None)
+        if raw_sw is not None and len(raw_sw) == len(y):
+            sw_train = np.asarray(raw_sw, dtype=np.float64)[:n_train]
+        else:
+            sw_train = np.ones(n_train, dtype=np.float64)
+
         # F-03/F-04: oversample the minority class in TRAIN ONLY, after the
         # split — never duplicate examples into the validation set.
         n_up = int(np.sum(y_train == 2))
@@ -234,6 +242,7 @@ class DLTrader(BaseModelTrader):
             y_train = y_train[all_idx]
             sl_train = sl_train[all_idx]
             tp_train = tp_train[all_idx]
+            sw_train = sw_train[all_idx]
             logger.info("DL: balanced train classes %d UP vs %d DOWN → %d each", n_up, n_down, target_n)
 
         # Tensors
@@ -241,12 +250,13 @@ class DLTrader(BaseModelTrader):
         y_t = torch.LongTensor(y_train).to(self.device)
         sl_t = torch.FloatTensor(sl_train).to(self.device)
         tp_t = torch.FloatTensor(tp_train).to(self.device)
+        w_t = torch.FloatTensor(sw_train).to(self.device)
         Xv_t = torch.FloatTensor(seq_val).to(self.device)
         yv_t = torch.LongTensor(y_val).to(self.device)
         slv_t = torch.FloatTensor(sl_val).to(self.device)
         tpv_t = torch.FloatTensor(tp_val).to(self.device)
 
-        train_ds = TensorDataset(X_t, y_t, sl_t, tp_t)
+        train_ds = TensorDataset(X_t, y_t, sl_t, tp_t, w_t)
         val_ds = TensorDataset(Xv_t, yv_t, slv_t, tpv_t)
 
         train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
@@ -267,11 +277,12 @@ class DLTrader(BaseModelTrader):
             self._model.train()
             total_loss = 0.0
 
-            for batch_x, batch_y, batch_sl, batch_tp in train_loader:
+            for batch_x, batch_y, batch_sl, batch_tp, batch_w in train_loader:
                 optimizer.zero_grad()
                 cls_logits, sl_pred, tp_pred = self._model(batch_x)
 
-                loss_cls = cls_loss_fn(cls_logits, batch_y)
+                # T5: مكافأة بالوزن — خسارة لكل عينة × وزنها (بلا تكرار صفوف).
+                loss_cls = (cls_loss_fn(cls_logits, batch_y, reduction="none") * batch_w).mean()
                 loss_sl = reg_loss_fn(sl_pred, batch_sl)
                 loss_tp = reg_loss_fn(tp_pred, batch_tp)
 

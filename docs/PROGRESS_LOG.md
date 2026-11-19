@@ -149,3 +149,9 @@
 - scripts/train_traders_clean.py: التسمية عبر العقدة + استبعاد آخر HORIZON + طباعة التوزيع ورفض التدريب تحت الحد الأدنى.
 - nexus-ml: توزيع labels في السجل يومياً/كل 500 تسمية (labels.daily_distribution).
 - اختبارات: test_label_contract.py 14/14 — الحزمة الكاملة 279 passed.
+
+## 2026-11-19 — P14/T14.5 (T5) مكتملة — sample_weight بدل التكرار
+- `_fetch_training_data` (traders_api): عمود sample_weight — history=1.0، آخر 500=2.0، outcomes=5.0 — **بلا أي نسخ صفوف**.
+- ml_trader: XGBClassifier.fit(sample_weight=...). dl_trader: خسارة مصنفة موزونة لكل عينة (bلا تكرار) + الأوزان تتبع الصفوف عبر oversampling.
+- trade_memory: outcome يحمل trade_id + فحص تكرار قبل push (idempotency).
+- اختبارات: test_sample_weight.py 2/2 — الحزمة الكاملة 281 passed.

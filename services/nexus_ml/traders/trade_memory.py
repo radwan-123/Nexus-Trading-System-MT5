@@ -702,6 +702,7 @@ async def _trade_close_listener(memory: TradeMemory) -> None:
                                         outcome_record = json.dumps({
                                             "features": features,
                                             "label": label,
+                                            "trade_id": trade_id,  # T5: idempotency key
                                             "ohlcv": {
                                                 "open": float(features.get("open", 0)),
                                                 "high": float(features.get("high", 0)),
@@ -719,8 +720,25 @@ async def _trade_close_listener(memory: TradeMemory) -> None:
                                         except Exception:
                                             canonical_sym = symbol.upper()
                                         outcomes_key = f"nexus:features:outcomes:{canonical_sym}"
-                                        await r.rpush(outcomes_key, outcome_record)
-                                        await r.ltrim(outcomes_key, -2000, -1)
+                                        # T5: idempotency — trade_id مفتاح فريد؛ لا تكرار لنفس الصفقة.
+                                        try:
+                                            dup = await r.lrange(outcomes_key, 0, -1)
+                                            if any(
+                                                trade_id in s for s in dup[-500:]
+                                            ):
+                                                logger.debug(
+                                                    "trade_memory: outcome duplicate skipped trade_id=%s",
+                                                    trade_id,
+                                                )
+                                                trade_id_pushed = False
+                                            else:
+                                                await r.rpush(outcomes_key, outcome_record)
+                                                trade_id_pushed = True
+                                                await r.ltrim(outcomes_key, -2000, -1)
+                                        except Exception:
+                                            await r.rpush(outcomes_key, outcome_record)
+                                            trade_id_pushed = True
+                                            await r.ltrim(outcomes_key, -2000, -1)
                                         logger.info(
                                             "trade_memory: outcome label=%d saved for %s→%s %s",
                                             label, symbol, canonical_sym, trade_id,
