@@ -47,6 +47,7 @@ class TradingMode(StrEnum):
     PAPER    = "paper"
     LIVE     = "live"
     BACKTEST = "backtest"
+    SHADOW   = "shadow"  # T10: shadow-only — لا تنفيذ، تسجيل shadow_trades فقط
 
 
 # ── Agent Registry ───────────────────────────────────────────────────────────

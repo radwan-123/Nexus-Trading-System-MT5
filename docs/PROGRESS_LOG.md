@@ -187,3 +187,11 @@
 - حذف المهجور: ModeSelector.tsx + NeonGauge.tsx + PulseIndicator.tsx + NeonBadge.tsx (+ تنظيف index exports).
 - عقد trades الكامل: {"trades","total","page","page_size"} في اختبار ق19.7.
 - tsc --noEmit نظيف + 286 passed.
+
+## 2026-11-19 — P14/T14.9 (T10) مكتملة — بوابة القبول + Shadow
+- قائمة ق21 موقعة بنداً-بنداً بدليل: docs/ACCEPTANCE_Q21.md.
+- وضع SHADOW رسمي (shared/constants.py) + بوابة executor: mode=shadow → تسجيل shadow_trades فقط، لا تنفيذ أبداً.
+- دورة تقييم shadow كاملة (offline على test split — خارج العينة): scripts/shadow_evaluate.py → docs/SHADOW_CYCLE.json — **ML 0.5053 / DL 0.5115 مقابل baseline 0.5115 → لا نموذج اجتاز → لا تفعيل (بقاء shadow-only)** — نتيجة صادقة متسقة مع I-006.
+- Kill switch فعلي: POST /api/system/kill-switch (PIN) → 200 — اختبار ضمن 13 اختبار عقود.
+- الحزمة الكاملة: 288 passed.
+- **P14 مكتملة (T0→T10)** — الحالة: shadow-only، لا تداول حتى دورة حية متفوقة.

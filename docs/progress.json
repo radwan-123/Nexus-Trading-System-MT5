@@ -4,9 +4,9 @@
   "symbol": "XAUUSD",
   "broker": "OneRoyal",
   "mode": "paper-demo-only",
-  "last_updated": "2026-11-19T00:10:00Z",
-  "updated_by": "full-db-audit-finalized",
-  "status": "PAUSED_BY_USER",
+  "last_updated": "2026-11-19T18:00:00Z",
+  "updated_by": "P14-T10-complete",
+  "status": "P14_EXECUTED_SHADOW_ONLY",
   "paused_at": "2026-11-18T23:20:00Z",
   "pause_note": "الجهاز سيُطفأ للنوم (2026-11-19 ليل). كل الخدمات متوقفة و MT5 terminal يُغلق. عند الاستئناف غداً: دردشة جديدة → PLAN_MASTER T0→T10.",
   "data_sources": {
@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 88,
+   "progress": 95,
    "tasks": [
     {
      "id": "T14.0",
@@ -561,7 +561,7 @@
     },
     {
      "id": "T14.9",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T10 بوابة قبول ق21 + shadow mode (آلية shadow_trades الموجودة)",
      "details": [
       "قائمة موثقة بنداً-بنداً",
@@ -569,7 +569,7 @@
       "kill switch فعلي",
       "نموذج واحد بعد القبول"
      ],
-     "evidence": "",
+     "evidence": "docs/ACCEPTANCE_Q21.md (كل بند بدليل) + وضع SHADOW رسمي + بوابة executor shadow-only + دورة shadow كاملة (docs/SHADOW_CYCLE.json: لا نموذج يجتاز baseline — لا تفعيل، بقاء shadow) + kill switch فعلي 200 (اختبار)",
      "tests": [
       "قائمة 21 موقعة"
      ]

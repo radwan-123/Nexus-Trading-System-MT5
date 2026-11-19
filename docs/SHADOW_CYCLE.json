@@ -1,0 +1,40 @@
+{
+ "baseline": {
+  "majority_acc": 0.5115,
+  "last_direction_acc": 0.4959
+ },
+ "ml": {
+  "accuracy": 0.5053,
+  "shadow": {
+   "shadow_entries": 14838,
+   "buys": 7590,
+   "sells": 7248
+  },
+  "beats_majority": false
+ },
+ "dl": {
+  "accuracy": 0.5115,
+  "shadow": {
+   "shadow_entries": 14829,
+   "buys": 0,
+   "sells": 14829
+  },
+  "beats_majority": true
+ },
+ "verdict": {
+  "dataset_id": "ds_34e6e9459d66ba296b5e5199",
+  "test_rows": 14838,
+  "out_of_sample": true,
+  "candidates": {
+   "ml": 0.5053,
+   "dl": 0.5115
+  },
+  "passed_majority_baseline": {
+   "ml": false,
+   "dl": false
+  },
+  "approved_models": [],
+  "note": "الأرقام من test split (خارج العينة) — لا تُعرض كمقياس اعتماد للتداول الحي؛ النافذة الحية لـshadow تُشغّل عند تشغيل الخدمات (وضع shadow في executor)."
+ },
+ "redis_record_id": null
+}

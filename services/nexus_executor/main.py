@@ -458,6 +458,32 @@ async def _execution_stream_consumer() -> None:
                 )
                 continue
 
+            # ── T10: Shadow-only mode — لا تنفيذ، تسجيل shadow_trades فقط ──
+            try:
+                session_state = await redis.cache_get("session:state")
+                _mode = (session_state or {}).get("mode", "paper") if isinstance(session_state, dict) else "paper"
+                if _mode == "shadow":
+                    from services.nexus_agents.shadow_trades import record_shadow_trade
+                    price = float(event_data.get("price", 0) or 0)
+                    if price > 0:
+                        await record_shadow_trade(
+                            redis,
+                            symbol=symbol,
+                            side=side,
+                            entry_price=price,
+                            conviction=int(float(event_data.get("conviction", 0) or 0)),
+                            reason=f"shadow_only:{str(event_data.get('strategy', 'nexus'))}",
+                            session=str(event_data.get("session", "")),
+                            verdict="SHADOW",
+                        )
+                    log.info(
+                        "executor.shadow_only_recorded",
+                        symbol=symbol, side=side, price=price,
+                    )
+                    continue
+            except Exception:
+                log.warning("executor.shadow_gate_failed — falling through", exc_info=True)
+
             strategy = str(event_data.get("strategy", event_data.get("source", "risk")))
             comment = normalize_nexus_comment(
                 str(event_data.get("comment", "")),

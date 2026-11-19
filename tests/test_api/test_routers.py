@@ -106,3 +106,20 @@ class TestRemovedRoutes:
         # Login UI is deferred by decision (2026-11-18) — no half-auth allowed.
         resp = await api_client.post("/api/v2/auth/login", json={})
         assert resp.status_code == 404
+
+
+class TestKillSwitchContract:
+    """T10: بوابة القبول — kill switch يعمل (ق21)."""
+
+    @pytest.mark.asyncio
+    async def test_kill_switch_endpoint(self, api_client: AsyncClient):
+        resp = await api_client.post("/api/system/kill-switch", json={"reason": "t10_acceptance_test", "pin": "000000"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body.get("status") == "kill_switch_activated"
+
+    @pytest.mark.asyncio
+    async def test_shadow_mode_registered(self):
+        # وضع SHADOW معرف رسمياً في الثوابت (لا تنفيذ — تسجيل فقط)
+        from shared.constants import TradingMode
+        assert TradingMode.SHADOW.value == "shadow"
