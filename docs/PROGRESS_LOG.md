@@ -170,3 +170,11 @@
 - **توحيد المسارين**: `_load_dataset_training_data` يقرأ من جدول training_dataset (T6) أولاً في مسار traders (NEXUS_TRAIN_DATASET_ID/أحدث dataset) مع أعمدة OHLCV الخام لـSL/TP — الـRedis fallback فقط عند غياب dataset.
 - جدول training_dataset اتسع بأعمدة o_open..o_volume وأعيد بناء المجموعات الثلاث (M5/M15/H1) بنفس dataset_id الحتمي.
 - اختبارات: test_walkforward_unified.py 3/3 — الحزمة الكاملة 286 passed.
+
+## 2026-11-19 — P14/T14.6c (T8) مكتملة — التدريب الصادق الشامل
+- `scripts/train_traders_clean.py` أعيد كتابته: يقرأ من training_dataset (T6) — split محفوظ — يدرّب ML+DL+RL على train فقط ويقيم **train/val/test منفصلة**.
+- النتائج الصادقة (M5, ds_34e6e945): ML 0.700/0.508/**0.505** · DL 0.493/0.506/**0.511** · baseline test: majority **0.511**/last-direction 0.496 — **ML/DL على test ≈ baseline = لا حافة خارج العينة (I-006 يؤكد مرة أخرى) — النماذج ليست جاهزة للتداول الحي**.
+- baseline إلزامي في metadata + metadata كاملة لكل نموذج (model_source, trained_at, training_samples, data_source, is_synthetic, feature_schema_hash, dataset_id, seed=42).
+- قابلية الإعادة: تشغيلان ML بفرق **0.000** (بذرة 42) ✓ (<0.02).
+- RL نظيف: PPO تدرب على 69,237 صف حقيقي (بدلاً من 268 صف قديم).
+- HMM: أعيد تدريبه على 100k شمعة حقيقية من DuckDB — hmm_metadata.json (is_synthetic=False) + بوابة live ترفض synthetic إلا بإعداد صريح.

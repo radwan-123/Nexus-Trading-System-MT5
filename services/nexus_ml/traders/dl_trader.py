@@ -267,8 +267,9 @@ class DLTrader(BaseModelTrader):
 
         optimizer = optim.AdamW(self._model.parameters(), lr=lr, weight_decay=1e-4)
         scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
-        cls_loss_fn = nn.CrossEntropyLoss()
+        cls_loss_fn = nn.CrossEntropyLoss(reduction="none")  # T5: وزن لكل عينة
         reg_loss_fn = nn.SmoothL1Loss()
+        val_loss_fn = nn.CrossEntropyLoss()
 
         best_val_loss = float("inf")
         best_state = None
@@ -282,7 +283,7 @@ class DLTrader(BaseModelTrader):
                 cls_logits, sl_pred, tp_pred = self._model(batch_x)
 
                 # T5: مكافأة بالوزن — خسارة لكل عينة × وزنها (بلا تكرار صفوف).
-                loss_cls = (cls_loss_fn(cls_logits, batch_y, reduction="none") * batch_w).mean()
+                loss_cls = (cls_loss_fn(cls_logits, batch_y) * batch_w).mean()
                 loss_sl = reg_loss_fn(sl_pred, batch_sl)
                 loss_tp = reg_loss_fn(tp_pred, batch_tp)
 
@@ -303,7 +304,7 @@ class DLTrader(BaseModelTrader):
             with torch.no_grad():
                 for batch_x, batch_y, batch_sl, batch_tp in val_loader:
                     cls_logits, sl_pred, tp_pred = self._model(batch_x)
-                    loss_cls = cls_loss_fn(cls_logits, batch_y)
+                    loss_cls = val_loss_fn(cls_logits, batch_y)
                     val_loss += loss_cls.item()
 
                     preds = cls_logits.argmax(dim=1)

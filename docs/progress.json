@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 70,
+   "progress": 80,
    "tasks": [
     {
      "id": "T14.0",
@@ -531,7 +531,7 @@
     },
     {
      "id": "T14.6c",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T8 تدريب صادق شامل: ML+DL+RL نظيف + baseline + metadata كاملة + HMM حقيقي",
      "details": [
       "train/val/test منفصلة في status",
@@ -539,7 +539,7 @@
       "rl نظيف (268→كامل)",
       "HMM وسم+retrain"
      ],
-     "evidence": "",
+     "evidence": "T8: تدريب صادق شامل على M5 dataset (ds_34e6e945, 69,237 train): ML train/val/test = 0.700/0.508/0.505، DL = 0.493/0.506/0.511، RL نظيف PPO على train — baseline test: majority 0.511/last-dir 0.496 (ML test ≈ baseline — لا حافة، نتيجة صادقة). metadata كاملة في models_store/XAUUSD/traders_metadata.json. إعادة التشغيل: فرق 0.000 (بذرة 42). HMM أعيد تدريبه على 100k شمعة حقيقية (is_synthetic=False) + بوابة رفض synthetic في live إلا بـNEXUS_ALLOW_SYNTHETIC_HMM=1. logs/train_honest_t8_m5.log",
      "tests": [
       "فرق <0.02 بين تشغيلين"
      ]

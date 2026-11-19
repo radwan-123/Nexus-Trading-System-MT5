@@ -2290,7 +2290,11 @@ _REGIME_HISTORY_KEY = "nexus:regime:history"
 
 
 def _get_hmm_detector():
-    """Lazy-load the HMM detector from disk."""
+    """Lazy-load the HMM detector from disk.
+
+    T8: نموذج synthetic ممنوع في live إلا بإعداد صريح (NEXUS_ALLOW_SYNTHETIC_HMM=1)
+    — نموذجنا الحالي مدرّب على بيانات حقيقية (hmm_metadata.json: is_synthetic=False).
+    """
     global _hmm_detector
     if _hmm_detector is not None:
         return _hmm_detector
@@ -2298,6 +2302,20 @@ def _get_hmm_detector():
         from .models.hmm_regime import HMMRegimeDetector
         hmm_path = Path(MODEL_DIR) / "hmm_regime.pkl"
         if hmm_path.exists():
+            # بوابة synthetic (ق20.2): اقرأ الوسم — ارفض synthetic في live.
+            is_synthetic = False
+            meta_path = Path(MODEL_DIR) / "hmm_metadata.json"
+            if meta_path.exists():
+                try:
+                    is_synthetic = bool(json.loads(meta_path.read_text(encoding="utf-8")).get("is_synthetic", False))
+                except Exception:
+                    is_synthetic = False
+            else:
+                # بلا وسم = مصدر غير موثق — يُعامَل كـsynthetic احتياطاً
+                is_synthetic = True
+            if is_synthetic and os.getenv("NEXUS_ALLOW_SYNTHETIC_HMM", "0") != "1":
+                logger.warning("HMM refused in live: is_synthetic=true and NEXUS_ALLOW_SYNTHETIC_HMM!=1")
+                return None
             det = HMMRegimeDetector()
             det.load(hmm_path)
             _hmm_detector = det
