@@ -155,3 +155,11 @@
 - ml_trader: XGBClassifier.fit(sample_weight=...). dl_trader: خسارة مصنفة موزونة لكل عينة (bلا تكرار) + الأوزان تتبع الصفوف عبر oversampling.
 - trade_memory: outcome يحمل trade_id + فحص تكرار قبل push (idempotency).
 - اختبارات: test_sample_weight.py 2/2 — الحزمة الكاملة 281 passed.
+
+## 2026-11-19 — P14/T14.6a (T6) مكتملة — Dataset منظم دائم
+- جدول `training_dataset` في nexus.duckdb (schema_version=2): M5=98,911 / M15=33,000 / H1=8,253 صفاً — كل صف: dataset_id + feature_schema_hash + data_source + created_at + split(train/val/test) + timestamp + y + sample_weight + 24 عمود ميزات.
+- split زمني 70/15/15 محفوظ في الجدول — كتل متتالية لا تعبر الحدود (اختبار).
+- feature_schema_hash = sha256(feature_names.json) = 9b7d7742 — أي تغيير ميزات = dataset جديد (اختبار).
+- dataset_id حتمي — إعادة البناء بنفس المدخلات = نفس الـid ونفس الأرقام (تحقق حي مزدوج).
+- builder: scripts/build_training_dataset.py (يقرأ OHLCV المنظف + محرك الإنتاج + عقد T4 + assert_class_minimum).
+- اختبار: tests/test_ml/test_training_dataset.py 2/2.

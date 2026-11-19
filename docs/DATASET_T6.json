@@ -1,0 +1,20 @@
+{
+ "dataset_id": "ds_40d7528be5c3699a641d129e",
+ "stored": {
+  "stored_rows": 8253,
+  "train": 5777,
+  "val": 1237,
+  "test": 1239
+ },
+ "distribution": {
+  "up": 4168,
+  "down": 4085,
+  "total": 8253,
+  "up_ratio": 0.505,
+  "down_ratio": 0.495
+ },
+ "feature_schema_hash": "9b7d7742d30dccbe",
+ "ts_min": "2025-06-29 22:00:00",
+ "ts_max": "2026-11-18 19:00:00",
+ "schema_version": 2
+}

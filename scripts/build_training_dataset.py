@@ -1,0 +1,233 @@
+"""T6 (PLAN_MASTER) — Dataset منظم دائم: جدول training_dataset في DuckDB.
+
+- يقرأ OHLCV المنظف (فهرس uq_ohlcv_bar من T1 يضمن التفرد).
+- يحسب الخصائص بمحرك الإنتاج (services.nexus_features.indicators.calculate_all).
+- Labels مستقبلية عبر عقد T4 (shared.label_contract) — آخر HORIZON مستبعد.
+- split زمني 70/15/15 **محفوظ في الجدول** (عمود split) — النوافذ لا تعبر الحدود.
+- feature_schema_hash = sha256(feature_names.json) — أي تغيير ميزات = dataset جديد.
+- dataset_id حتمي (deterministic) — إعادة البناء بنفس المدخلات = نفس الـid ونفس الأرقام.
+
+الاستخدام:
+    .venv/Scripts/python.exe scripts/build_training_dataset.py \
+        [--symbol XAUUSD] [--timeframe M5] [--db data/nexus.duckdb]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import duckdb
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from services.nexus_features.indicators import calculate_all  # noqa: E402
+from shared.label_contract import (  # noqa: E402
+    LABEL_HORIZONS_BARS,
+    assert_class_minimum,
+    future_label,
+    label_distribution,
+)
+
+SCHEMA_VERSION = 2
+SPLIT_RATIOS = (0.70, 0.15, 0.15)  # train / val / test — زمني
+
+
+def feature_schema_hash(symbol: str, feature_names: list[str]) -> str:
+    payload = json.dumps({"symbol": symbol, "features": feature_names}, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def dataset_id_for(symbol: str, timeframe: str, fhash: str, n_rows: int,
+                   ts_min: str, ts_max: str, data_source: str) -> str:
+    payload = json.dumps({
+        "schema_version": SCHEMA_VERSION,
+        "symbol": symbol, "timeframe": timeframe,
+        "feature_schema_hash": fhash,
+        "n_rows": n_rows, "ts_min": ts_min, "ts_max": ts_max,
+        "data_source": data_source,
+        "split_ratios": SPLIT_RATIOS,
+    }, sort_keys=True)
+    return "ds_" + hashlib.sha256(payload.encode()).hexdigest()[:24]
+
+
+def load_candles(db_path: str, symbol: str, timeframe: str) -> pd.DataFrame:
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        df = con.execute(
+            """SELECT timestamp, open, high, low, close, volume FROM ohlcv
+               WHERE symbol=? AND timeframe=? ORDER BY timestamp""",
+            [symbol, timeframe],
+        ).df()
+    finally:
+        con.close()
+    if df.empty:
+        raise SystemExit(f"لا شموع لـ {symbol}/{timeframe} في {db_path}")
+    # توحيد UTC-naive للاتساق مع بقية النظام
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_localize(None)
+    return df
+
+
+def build_dataset(symbol: str, timeframe: str, db_path: str,
+                  feature_names: list[str], horizon: int) -> pd.DataFrame:
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        df = con.execute(
+            """SELECT timestamp, open, high, low, close, volume FROM ohlcv
+               WHERE symbol=? AND timeframe=? ORDER BY timestamp""",
+            [symbol, timeframe],
+        ).df()
+    finally:
+        con.close()
+    if df.empty:
+        raise SystemExit(f"لا شموع لـ {symbol}/{timeframe}")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_localize(None)
+    df = df.reset_index(drop=True)
+
+    feats = calculate_all(df.copy())
+    missing = [c for c in feature_names if c not in feats.columns]
+    if missing:
+        raise SystemExit(f"محرك الإنتاج ينقصه أعمدة: {missing}")
+
+    # Labels مستقبلية (عقد T4): 1 إذا close[t+h] > close[t] — آخر h صفوف بلا مستقبل
+    close = feats["close"].to_numpy()
+    label = np.full(len(feats), -1, dtype=np.int8)
+    label[:-horizon] = [future_label(close[i], close[i + horizon])
+                        for i in range(len(close) - horizon)]
+    feats["label"] = label
+
+    data = feats.dropna(subset=["label"] + feature_names).reset_index(drop=True)
+    data = data[data["label"] >= 0].reset_index(drop=True)
+    return data
+
+
+def store_dataset(db_path: str, dataset_id: str, fhash: str, data_source: str,
+                  data: pd.DataFrame, feature_names: list[str]) -> dict:
+    n = len(data)
+    n_train = int(n * SPLIT_RATIOS[0])
+    n_val = int(n * SPLIT_RATIOS[1])
+    splits = (["train"] * n_train + ["val"] * n_val + ["test"] * (n - n_train - n_val))
+
+    con = duckdb.connect(db_path)
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS training_dataset (
+               dataset_id VARCHAR,
+               schema_version INTEGER,
+               feature_schema_hash VARCHAR,
+               data_source VARCHAR,
+               created_at TIMESTAMP,
+               split VARCHAR,
+               timestamp TIMESTAMP,
+               y INTEGER,
+               sample_weight DOUBLE,
+               horizon_bars INTEGER
+           )"""
+    )
+    # أعمدة الميزات تُضاف مرة واحدة (أول dataset يحدد البنية)
+    cols = [c[0] for c in con.execute("DESCRIBE training_dataset").fetchall()]
+    for fname in feature_names:
+        col = f"f_{fname}"
+        if col not in cols:
+            con.execute(f"ALTER TABLE training_dataset ADD COLUMN \"{col}\" DOUBLE")
+    created_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # T6: بناء متجهي + إدراج جماعي عبر جدول مرحلي (executemany بطيء جداً هنا).
+    ts_vals = pd.to_datetime(data["timestamp"]).dt.tz_localize(None)
+    y_vals = data["label"].astype("int64")
+    sw_vals = (data["sample_weight"].astype(float)
+               if "sample_weight" in data.columns else pd.Series([1.0] * n))
+
+    stage = "stage_training_dataset"
+    col_list = ["dataset_id", "schema_version", "feature_schema_hash", "data_source",
+                "created_at", "split", "timestamp", "y", "sample_weight", "horizon_bars"]
+    col_list += [f"f_{f}" for f in feature_names]
+
+    con.execute(f"CREATE OR REPLACE TEMP TABLE {stage} AS SELECT * FROM training_dataset LIMIT 0")
+    stage_df = pd.DataFrame({
+        "dataset_id": dataset_id,
+        "schema_version": SCHEMA_VERSION,
+        "feature_schema_hash": fhash,
+        "data_source": data_source,
+        "created_at": created_at,
+        "split": splits,
+        "timestamp": ts_vals,
+        "y": y_vals.values,
+        "sample_weight": sw_vals.values,
+        "horizon_bars": int(LABEL_HORIZONS_BARS["live_history"]),
+    })
+    for fname in feature_names:
+        stage_df[f"f_{fname}"] = data[fname].to_numpy(dtype="float64")
+    con.register("stage_df_view", stage_df)
+    con.execute(f"INSERT INTO {stage} SELECT * FROM stage_df_view")
+    con.execute(f"INSERT INTO training_dataset SELECT * FROM {stage}")
+    con.execute(f"DROP VIEW IF EXISTS stage_df_view")
+    con.execute(f"DROP TABLE IF EXISTS {stage}")
+    con.execute("CHECKPOINT")
+    con.close()
+    return {"stored_rows": n, "train": splits.count("train"),
+            "val": splits.count("val"), "test": splits.count("test")}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--symbol", default="XAUUSD")
+    ap.add_argument("--timeframe", default="M5")
+    ap.add_argument("--db", default=os.getenv("NEXUS_DATASET_DB", str(ROOT / "data" / "nexus.duckdb")))
+    ap.add_argument("--data-source", default="broker_files+live_duckdb")
+    args = ap.parse_args()
+
+    names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
+    feature_names = json.loads(names_path.read_text(encoding="utf-8"))
+    fhash = feature_schema_hash(args.symbol, feature_names)
+
+    data = build_dataset(args.symbol, args.timeframe, args.db, feature_names,
+                         LABEL_HORIZONS_BARS["live_history"])
+
+    dist = label_distribution(data["label"].to_numpy())
+    assert_class_minimum(data["label"].to_numpy())
+
+    ts_min = str(data["timestamp"].iloc[0])
+    ts_max = str(data["timestamp"].iloc[-1])
+    ds_id = dataset_id_for(args.symbol, args.timeframe, fhash, len(data), ts_min, ts_max, args.data_source)
+
+    # لا استبدال صامت لنفس dataset_id (إعادة بناء = نفس الأرقام حسباً)
+    con = duckdb.connect(args.db, read_only=True)
+    try:
+        tables = {r[0] for r in con.execute('SHOW TABLES').fetchall()}
+        existing = con.execute(
+            "SELECT COUNT(*) FROM training_dataset WHERE dataset_id=?", [ds_id]
+        ).fetchone()[0] if "training_dataset" in tables else 0
+    finally:
+        con.close()
+
+    if existing == len(data):
+        print(f"dataset موجود مسبقاً — إعادة البناء حتمية: {ds_id}")
+        summary = {"dataset_id": ds_id, "already_exists": True, "rows": int(existing), "distribution": dist,
+                   "feature_schema_hash": fhash, "ts_min": ts_min, "ts_max": ts_max}
+    else:
+        if existing:
+            # إدراج جزئي من تشغيل قُتل — استبدال نظيف لنفس dataset_id
+            wcon = duckdb.connect(args.db)
+            wcon.execute("DELETE FROM training_dataset WHERE dataset_id=?", [ds_id])
+            wcon.execute("CHECKPOINT")
+            wcon.close()
+        stored = store_dataset(args.db, ds_id, fhash, args.data_source, data, feature_names)
+        print(f"dataset {ds_id} مخزّن: {stored}")
+        summary = {"dataset_id": ds_id, "stored": stored, "distribution": dist,
+                   "feature_schema_hash": fhash, "ts_min": ts_min, "ts_max": ts_max,
+                   "schema_version": SCHEMA_VERSION}
+
+    out = ROOT / "docs" / "DATASET_T6.json"
+    out.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(summary, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

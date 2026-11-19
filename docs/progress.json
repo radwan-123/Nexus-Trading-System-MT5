@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 55,
+   "progress": 62,
    "tasks": [
     {
      "id": "T14.0",
@@ -503,14 +503,14 @@
     },
     {
      "id": "T14.6a",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T6 Dataset دائم: جدول training_dataset (dataset_id+hash+split محفوظ)",
      "details": [
       "builder سكربت",
       "split 70/15/15 زمني محفوظ",
       "نوافذ لا تعبر الحدود"
      ],
-     "evidence": "",
+     "evidence": "جدول training_dataset في nexus.duckdb: M5=98,911 (ds_34e6e945) + M15=33,000 (ds_f5c1e132) + H1=8,253 (ds_40d7528b) — split 70/15/15 زمني محفوظ + feature_schema_hash=9b7d7742 + dataset_id حتمي (إعادة بناء=نفس الأرقام، تحقق مزدوج). builder: scripts/build_training_dataset.py. tests/test_ml/test_training_dataset.py 2/2",
      "tests": [
       "إعادة بناء = نفس الأرقام"
      ]
