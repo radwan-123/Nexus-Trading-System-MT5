@@ -1,0 +1,45 @@
+{
+ "generated_at": "2026-11-19T16:36:56.589777",
+ "source": "C:\\Users\\rd66\\AppData\\Local\\Temp\\ovl",
+ "db": "D:\\Nexus-Trading-System-MT5_CLEAN\\data\\nexus.duckdb",
+ "read_only_source": true,
+ "files": [
+  {
+   "file": "XAUUSDs_H1_202311130100_202611182300.csv",
+   "symbol": "XAUUSD",
+   "timeframe": "H1",
+   "rows_in_file": 17856,
+   "rejected_in_file": 0,
+   "overlap_rows": 6427,
+   "overlap_mismatches": 5039,
+   "inserted_new": 11429,
+   "updated_overlap": 0,
+   "db_rows_total": 892414
+  },
+  {
+   "file": "XAUUSDs_M15_202311130100_202611182345.csv",
+   "symbol": "XAUUSD",
+   "timeframe": "M15",
+   "rows_in_file": 71381,
+   "rejected_in_file": 0,
+   "overlap_rows": 15946,
+   "overlap_mismatches": 15868,
+   "inserted_new": 55435,
+   "updated_overlap": 0,
+   "db_rows_total": 947849
+  },
+  {
+   "file": "XAUUSDs_M5_202506240215_202611182355.csv",
+   "symbol": "XAUUSD",
+   "timeframe": "M5",
+   "rows_in_file": 100000,
+   "rejected_in_file": 0,
+   "overlap_rows": 14902,
+   "overlap_mismatches": 14670,
+   "inserted_new": 85098,
+   "updated_overlap": 0,
+   "db_rows_total": 1032947
+  }
+ ],
+ "post_import_duplicates": 0
+}
