@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -133,6 +133,25 @@ app.include_router(intermarket.router)
 app.include_router(config.router)
 app.include_router(market.router)
 app.include_router(strategies.router)
+
+# ── Development plan (single source of truth: docs/progress.json) ────────────
+
+import json as _json
+from pathlib import Path as _Path
+
+_DOCS_DIR = _Path(__file__).resolve().parents[2] / "docs"
+
+
+@app.get("/api/dev/plan")
+async def dev_plan() -> dict:
+    """Expose the development roadmap tracked in docs/progress.json."""
+    path = _DOCS_DIR / "progress.json"
+    try:
+        return _json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise HTTPException(404, "docs/progress.json not found")
+    except _json.JSONDecodeError as exc:
+        raise HTTPException(500, f"progress.json invalid: {exc}")
 app.include_router(ml.router)
 app.include_router(regime.router)
 app.include_router(intelligence.router)

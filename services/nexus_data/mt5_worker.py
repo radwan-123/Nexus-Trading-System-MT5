@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
@@ -116,6 +116,71 @@ def main() -> None:
                     for r in rates
                 ],
             }
+        elif op == "ohlcv_range":
+            tf = _timeframes(mt5).get(str(payload.get("timeframe") or "M15"))
+            if tf is None:
+                _fail(f"unsupported timeframe: {payload.get('timeframe')}", 5)
+            date_from = datetime.fromisoformat(str(payload.get("date_from")).replace("Z", "+00:00"))
+            date_to = datetime.fromisoformat(str(payload.get("date_to")).replace("Z", "+00:00"))
+            rates = mt5.copy_rates_range(broker_symbol, tf, date_from, date_to)
+            if rates is None or len(rates) == 0:
+                _fail(f"MT5 returned no OHLCV for {broker_symbol!r} in range", 6)
+            out = {
+                "ok": True,
+                "bars": [
+                    {
+                        "symbol": symbol,
+                        "timeframe": payload.get("timeframe") or "M15",
+                        "open": float(r["open"]),
+                        "high": float(r["high"]),
+                        "low": float(r["low"]),
+                        "close": float(r["close"]),
+                        "volume": float(r["tick_volume"]),
+                        "timestamp": datetime.fromtimestamp(r["time"], tz=timezone.utc).isoformat(),
+                    }
+                    for r in rates
+                ],
+            }
+        elif op == "ticks_range":
+            date_from = datetime.fromisoformat(str(payload.get("date_from")).replace("Z", "+00:00"))
+            date_to = datetime.fromisoformat(str(payload.get("date_to")).replace("Z", "+00:00"))
+            ticks = mt5.copy_ticks_range(broker_symbol, date_from, date_to, mt5.COPY_TICKS_INFO)
+            if ticks is None or len(ticks) == 0:
+                _fail(f"MT5 returned no ticks for {broker_symbol!r} in range", 10)
+            out = {
+                "ok": True,
+                "count": len(ticks),
+                "first": datetime.fromtimestamp(int(ticks[0]["time_msc"]) / 1000, tz=timezone.utc).isoformat(),
+                "last": datetime.fromtimestamp(int(ticks[-1]["time_msc"]) / 1000, tz=timezone.utc).isoformat(),
+                "sample": [
+                    {
+                        "time": datetime.fromtimestamp(int(t["time_msc"]) / 1000, tz=timezone.utc).isoformat(),
+                        "bid": float(t["bid"]),
+                        "ask": float(t["ask"]),
+                        "last": float(t["last"]),
+                        "volume": int(t["volume"]),
+                        "flags": int(t["flags"]),
+                    }
+                    for t in ticks[:5]
+                ],
+            }
+        elif op == "execution_history":
+            from_days = int(payload.get("days") or 7)
+            now = datetime.now(timezone.utc)
+            date_from = now - timedelta(days=from_days)
+            orders = mt5.history_orders_get(broker_symbol, date_from, now)
+            deals = mt5.history_deals_get(broker_symbol, date_from, now)
+            out = {
+                "ok": True,
+                "orders": [o._asdict() for o in (orders or [])],
+                "deals": [d._asdict() for d in (deals or [])],
+            }
+        elif op == "symbol_spec":
+            info = mt5.symbol_info(broker_symbol)
+            if info is None:
+                _fail(f"MT5 symbol_info returned None for {broker_symbol!r}", 9)
+            props = info._asdict()
+            out = {"ok": True, "spec": props}
         elif op == "account":
             info = mt5.account_info()
             if info is None:

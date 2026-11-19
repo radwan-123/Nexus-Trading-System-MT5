@@ -19,6 +19,8 @@ import {
   X,
   Cpu,
   Trophy,
+  Database as Database2,
+  Map as RoadmapIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api-client';
@@ -85,6 +87,8 @@ const NAV_ITEMS = [
   { href: '/dashboard/models',                 label: 'Models',     icon: Cpu },
   { href: '/dashboard/model-comparison',       label: 'Compare',    icon: Trophy },
   { href: '/dashboard/history',                label: 'History',    icon: History },
+  { href: '/dashboard/data-import',            label: 'Data Import', icon: Database2 },
+  { href: '/dashboard/roadmap',                label: 'Roadmap',    icon: RoadmapIcon },
   { href: '/dashboard/settings',               label: 'Settings',   icon: Settings },
 ];
 

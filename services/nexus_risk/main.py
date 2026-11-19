@@ -94,6 +94,34 @@ async def _get_nexus_daily_pnl() -> float:
         return 0.0
 
 
+async def _get_nexus_daily_pnl_pct() -> float:
+    """Today's closed PnL as % of day-start balance (for DecisionEngine caps)."""
+    try:
+        pnl = await _get_nexus_daily_pnl()
+        base = await redis.r.get("nexus:risk:day_start_balance")
+        balance = float(base) if base else 0.0
+        if balance <= 0:
+            return 0.0
+        return round(-pnl / balance * 100.0, 3)
+    except Exception:
+        return 0.0
+
+
+async def _count_open_positions() -> int:
+    """Open positions across Nexus symbols (MT5), for concurrency cap."""
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get("http://127.0.0.1:9007/api/executor/positions")
+            if resp.status_code == 200:
+                data = resp.json()
+                positions = data.get("positions", data) if isinstance(data, dict) else data
+                return len(positions) if isinstance(positions, list) else 0
+    except Exception:
+        pass
+    return 0
+
+
 async def _add_nexus_daily_pnl(pnl_usd: float) -> None:
     """Accumulate a closed Nexus trade's PnL into today's bucket (day-aware)."""
     try:
@@ -292,6 +320,64 @@ async def _risk_stream_consumer() -> None:
 
             event_data = event.data if isinstance(event.data, dict) else {}
             already_executed = bool(event_data.get("already_executed"))
+
+            # ── P9 Decision Engine gate (independent of the debate) ──
+            # Re-checks: economic blackout, regime, conviction and portfolio
+            # caps against the REAL broker spec. Fail-open on internal error
+            # so a gate crash never freezes the pipeline (logged instead).
+            if getattr(event, "verdict", "") in ("BUY", "SELL"):
+                try:
+                    from services.nexus_decision import decide
+                    from services.nexus_economic import build_features, load_events
+
+                    econ_feats: dict = {}
+                    try:
+                        econ_feats = build_features(load_events(), now=datetime.now(timezone.utc))
+                    except Exception:
+                        pass
+                    # daily loss / open positions context from the live state
+                    try:
+                        econ_feats["daily_loss_pct"] = await _get_nexus_daily_pnl_pct()
+                        econ_feats["open_positions"] = int(await _count_open_positions())
+                    except Exception:
+                        pass
+
+                    feats_now: dict = {}
+                    try:
+                        from shared.redis_client import RedisClient as _RC
+                        import json as _json
+                        op_tf = event_data.get("operational_tf", "M15")
+                        raw = await redis.r.get(f"nexus:features:{event.symbol}:{op_tf}")
+                        if raw:
+                            feats_now = (_json.loads(raw) or {}).get("features", {})
+                    except Exception:
+                        pass
+
+                    decision = decide(
+                        prob=max(0.0, min(1.0, float(getattr(event, "conviction", 0))) / 100.0),
+                        features=feats_now,
+                        economic_features=econ_feats,
+                        symbol=event.symbol,
+                        entry=float(event_data.get("entry", 0) or 0),
+                        atr=float(feats_now.get("atr", 0) or 0),
+                    )
+                    if decision.action != "BUY":
+                        log.warning("risk.decision_engine_veto", symbol=event.symbol, reason=decision.reason, trace=decision.gate_trace)
+                        reject_event = RiskDecisionEvent(
+                            source=SERVICE_NAME,
+                            correlation_id=event.correlation_id,
+                            proposal_id="",
+                            decision=RiskDecision.REJECT,
+                            original_size=0,
+                            approved_size=0,
+                            reason=f"DecisionEngine: {decision.reason}",
+                            data={},
+                        )
+                        await redis.publish_event(RedisStream.RISK_DECISION, reject_event)
+                        continue
+                    log.info("risk.decision_engine_pass", symbol=event.symbol, trace=decision.gate_trace)
+                except Exception:
+                    log.exception("risk.decision_engine_error_failopen")
 
             proposal_data = {
                 "symbol": getattr(event, "symbol", ""),

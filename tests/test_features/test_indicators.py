@@ -25,8 +25,9 @@ class TestFeatureServiceFiles:
 class TestIndicatorsImport:
     def test_importable(self):
         from services.nexus_features.indicators import (  # noqa: F401
-            compute_indicators,
-        ) if hasattr(__import__("services.nexus_features.indicators", fromlist=["compute_indicators"]), "compute_indicators") else None
+            calculate_all,
+        )
+        assert callable(calculate_all)
 
 
 class TestKeyLevelsImport:

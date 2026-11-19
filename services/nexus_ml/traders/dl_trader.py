@@ -182,54 +182,72 @@ class DLTrader(BaseModelTrader):
 
         self._n_features = X.shape[1]
 
-        # Normalise features
-        self._feature_means = np.nanmean(X, axis=0)
-        self._feature_stds = np.nanstd(X, axis=0)
-        self._feature_stds[self._feature_stds < 1e-8] = 1.0
-        X_norm = (X - self._feature_means) / self._feature_stds
+        # F-03: chronological order — market rows must never be randomly
+        # interleaved across train/val. History records are pushed in bar
+        # order, so positional order IS time order; we only verify size.
+        X = np.asarray(X, dtype=np.float64)
+        y = np.asarray(y)
+        ohlcv = np.asarray(ohlcv)
 
-        # Build sequences
+        # Build sequences on RAW values first (no leakage), then split
+        # chronologically, then fit the scaler on TRAIN only (F-03).
         train_symbol = kwargs.get("symbol", "")
-        sequences, labels, sl_targets, tp_targets = self._build_sequences(
-            X_norm, y, ohlcv, symbol=train_symbol,
+        raw_sequences, labels, sl_targets, tp_targets = self._build_sequences(
+            X, y, ohlcv, symbol=train_symbol,
         )
 
-        if len(sequences) < 100:
-            logger.warning("Not enough sequences for training: %d", len(sequences))
-            return {"error": 1.0, "n_sequences": len(sequences)}
+        if len(raw_sequences) < 100:
+            logger.warning("Not enough sequences for training: %d", len(raw_sequences))
+            return {"error": 1.0, "n_sequences": len(raw_sequences)}
+
+        # F-03: 80/20 chronological split at the sequence level (no random_split).
+        n_train = int(len(raw_sequences) * 0.8)
+        seq_train_raw, seq_val_raw = raw_sequences[:n_train], raw_sequences[n_train:]
+
+        # F-03: scaler fitted on TRAIN slice ONLY.
+        flat_train = seq_train_raw.reshape(-1, seq_train_raw.shape[-1])
+        self._feature_means = np.nanmean(flat_train, axis=0)
+        self._feature_stds = np.nanstd(flat_train, axis=0)
+        self._feature_stds[self._feature_stds < 1e-8] = 1.0
+        seq_train = (seq_train_raw - self._feature_means) / self._feature_stds
+        seq_val = (seq_val_raw - self._feature_means) / self._feature_stds
 
         # Labels: 0=DOWN, 2=UP (class 1=NO_TRADE unused in training intentionally).
-        # We balance the dataset so the model sees equal UP/DOWN examples and doesn't
-        # collapse to always predicting one class (the SELL/1.0 bias we observed).
         cls_labels = np.where(labels == 1, 2, 0)
-        # Balance classes: oversample minority to prevent bias
-        n_up = int(np.sum(cls_labels == 2))
-        n_down = int(np.sum(cls_labels == 0))
+        y_train, y_val = cls_labels[:n_train], cls_labels[n_train:]
+        sl_train, sl_val = sl_targets[:n_train], sl_targets[n_train:]
+        tp_train, tp_val = tp_targets[:n_train], tp_targets[n_train:]
+
+        # F-03/F-04: oversample the minority class in TRAIN ONLY, after the
+        # split — never duplicate examples into the validation set.
+        n_up = int(np.sum(y_train == 2))
+        n_down = int(np.sum(y_train == 0))
         if n_up > 0 and n_down > 0 and max(n_up, n_down) / min(n_up, n_down) > 1.5:
             minority_val = 2 if n_up < n_down else 0
-            minority_idx = np.where(cls_labels == minority_val)[0]
-            majority_idx = np.where(cls_labels != minority_val)[0]
+            minority_idx = np.where(y_train == minority_val)[0]
+            majority_idx = np.where(y_train != minority_val)[0]
             target_n = len(majority_idx)
             extra = np.random.choice(minority_idx, size=target_n - len(minority_idx), replace=True)
-            all_idx = np.concatenate([np.arange(len(cls_labels)), extra])
+            all_idx = np.concatenate([np.arange(len(y_train)), extra])
             np.random.shuffle(all_idx)
-            sequences = sequences[all_idx]
-            cls_labels = cls_labels[all_idx]
-            sl_targets = sl_targets[all_idx]
-            tp_targets = tp_targets[all_idx]
-            logger.info("DL: balanced classes %d UP vs %d DOWN → %d each", n_up, n_down, target_n)
+            seq_train = seq_train[all_idx]
+            y_train = y_train[all_idx]
+            sl_train = sl_train[all_idx]
+            tp_train = tp_train[all_idx]
+            logger.info("DL: balanced train classes %d UP vs %d DOWN → %d each", n_up, n_down, target_n)
 
         # Tensors
-        X_t = torch.FloatTensor(sequences).to(self.device)
-        y_t = torch.LongTensor(cls_labels).to(self.device)
-        sl_t = torch.FloatTensor(sl_targets).to(self.device)
-        tp_t = torch.FloatTensor(tp_targets).to(self.device)
+        X_t = torch.FloatTensor(seq_train).to(self.device)
+        y_t = torch.LongTensor(y_train).to(self.device)
+        sl_t = torch.FloatTensor(sl_train).to(self.device)
+        tp_t = torch.FloatTensor(tp_train).to(self.device)
+        Xv_t = torch.FloatTensor(seq_val).to(self.device)
+        yv_t = torch.LongTensor(y_val).to(self.device)
+        slv_t = torch.FloatTensor(sl_val).to(self.device)
+        tpv_t = torch.FloatTensor(tp_val).to(self.device)
 
-        dataset = TensorDataset(X_t, y_t, sl_t, tp_t)
-        # Use 80/20 split
-        n_train = int(len(dataset) * 0.8)
-        n_val = len(dataset) - n_train
-        train_ds, val_ds = torch.utils.data.random_split(dataset, [n_train, n_val])
+        train_ds = TensorDataset(X_t, y_t, sl_t, tp_t)
+        val_ds = TensorDataset(Xv_t, yv_t, slv_t, tpv_t)
 
         train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
         val_loader = DataLoader(val_ds, batch_size=batch_size)
@@ -299,13 +317,13 @@ class DLTrader(BaseModelTrader):
         self._is_fitted = True
         elapsed = time.time() - t0
         self._performance.training_time_sec = elapsed
-        self._performance.train_samples = len(sequences)
+        self._performance.train_samples = len(raw_sequences)
         self._performance.last_trained = datetime.now(timezone.utc).isoformat()
 
         return {
             "val_acc": val_acc,
             "best_val_loss": best_val_loss,
-            "n_sequences": len(sequences),
+            "n_sequences": len(raw_sequences),
             "training_time_sec": elapsed,
         }
 

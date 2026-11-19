@@ -104,8 +104,10 @@ export default function GatewayDiagnostic() {
         }));
       }
 
-      // Trade memory metrics for session Kelly
-      const memRes = await fetch(`${API}/api/trade-memory/metrics`);
+      // Trade memory metrics for session Kelly (FIX audit F-05: the old
+      // /api/trade-memory/metrics route never existed — the live route is
+      // /api/intelligence/trade-memory)
+      const memRes = await fetch(`${API}/api/intelligence/trade-memory`);
       if (memRes.ok) {
         const md = await memRes.json();
         const bySession: SessionPerf[] = [];
@@ -128,8 +130,9 @@ export default function GatewayDiagnostic() {
         setData(prev => ({ ...prev, session_perf: bySession }));
       }
 
-      // Risk settings for min_rr + tokyo conviction
-      const cfgRes = await fetch(`${API}/api/settings`);
+      // Risk settings for min_rr + tokyo conviction (FIX audit F-05:
+      // /api/settings never existed — risk knobs live under /api/config/risk)
+      const cfgRes = await fetch(`${API}/api/config/risk`);
       if (cfgRes.ok) {
         const cfg = await cfgRes.json();
         setData(prev => ({

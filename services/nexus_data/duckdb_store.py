@@ -158,6 +158,54 @@ class DataStore:
         self._conn.execute(
             "ALTER TABLE trades ADD COLUMN IF NOT EXISTS strategy VARCHAR DEFAULT ''"
         )
+        # Execution journal (P3): broker orders/deals reconciled for audit.
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS execution_journal_orders (
+                order_ticket     BIGINT PRIMARY KEY,
+                position_id      BIGINT,
+                symbol           VARCHAR NOT NULL,
+                side             VARCHAR NOT NULL,
+                order_type       INTEGER,
+                volume_requested DOUBLE,
+                volume_filled    DOUBLE,
+                price_requested  DOUBLE,
+                state            INTEGER,
+                retcode          INTEGER,
+                comment          VARCHAR,
+                time_setup       TIMESTAMP WITH TIME ZONE,
+                time_done        TIMESTAMP WITH TIME ZONE
+            )
+        """)
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS execution_journal_deals (
+                deal_ticket    BIGINT PRIMARY KEY,
+                order_ticket   BIGINT,
+                position_id    BIGINT,
+                symbol         VARCHAR NOT NULL,
+                side           VARCHAR NOT NULL,
+                entry          VARCHAR NOT NULL,
+                volume         DOUBLE,
+                price          DOUBLE,
+                commission     DOUBLE,
+                swap           DOUBLE,
+                profit         DOUBLE,
+                comment        VARCHAR,
+                time           TIMESTAMP WITH TIME ZONE
+            )
+        """)
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS execution_journal_slippage (
+                deal_ticket    BIGINT PRIMARY KEY,
+                position_id    BIGINT,
+                symbol         VARCHAR NOT NULL,
+                side           VARCHAR NOT NULL,
+                intended_price DOUBLE,
+                filled_price   DOUBLE,
+                slippage       DOUBLE,
+                slippage_points DOUBLE,
+                time           TIMESTAMP WITH TIME ZONE
+            )
+        """)
         self._conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_ticks_symbol_ts
             ON ticks (symbol, timestamp DESC)
@@ -166,6 +214,17 @@ class DataStore:
             CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol_tf_ts
             ON ohlcv (symbol, timeframe, timestamp DESC)
         """)
+        # FIX (audit F-04): unique constraint on the natural bar key — broker
+        # redeliveries must not create duplicate training rows.
+        try:
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_ohlcv_bar "
+                "ON ohlcv (symbol, timeframe, timestamp)"
+            )
+        except Exception:
+            # Pre-existing duplicates would block index creation; keep the
+            # service running (dedup migration handled by backfill).
+            pass
         self._conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_trades_closed_at
             ON trades (closed_at DESC)
@@ -191,15 +250,39 @@ class DataStore:
         )
 
     async def insert_ohlcv(self, bar: OHLCV) -> None:
+        # FIX (audit F-04): idempotent insert — the unique index uq_ohlcv_bar
+        # makes duplicate broker deliveries a no-op instead of a new row.
         await self._run(
             "INSERT INTO ohlcv "
             "(symbol, timeframe, open, high, low, close, volume, timestamp) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (symbol, timeframe, timestamp) DO UPDATE SET "
+            "open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, "
+            "close = EXCLUDED.close, volume = EXCLUDED.volume",
             (
                 bar.symbol, bar.timeframe, bar.open, bar.high,
                 bar.low, bar.close, bar.volume, bar.timestamp,
             ),
         )
+
+    # ── Execution journal (P3) ─────────────────────────────────────────────
+
+    async def upsert_journal(self, table: str, rows: list[dict], key: str) -> int:
+        """Upsert normalized journal rows (idempotent across repeated reconciles)."""
+        if not rows:
+            return 0
+        await self.init_tables()
+        cols = list(rows[0].keys())
+        col_list = ", ".join(cols)
+        ph = ", ".join("?" for _ in cols)
+        n = 0
+        for r in rows:
+            await self._run(
+                f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({ph})",
+                tuple(r[c] for c in cols),
+            )
+            n += 1
+        return n
 
     async def insert_batch(self, items: list[Tick | OHLCV]) -> None:
         if not items:

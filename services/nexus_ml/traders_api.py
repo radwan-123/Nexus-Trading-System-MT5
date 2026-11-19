@@ -796,6 +796,15 @@ async def _autonomous_trading_loop() -> None:
             sess_cfg = sess_cfgs.get(session)
             if sess_cfg and sess_cfg.max_trades == 0:
                 _autonomous_stats["last_cycle"] = datetime.now(tz.utc).isoformat()
+                # Regime must stay fresh even when the session is closed to
+                # trading — the dashboard and risk service read it live.
+                for symbol in symbols:
+                    try:
+                        _f = await _get_latest_features(symbol)
+                        if _f is not None:
+                            await _publish_regime(symbol, _f)
+                    except Exception:
+                        logger.debug("regime publish during closed session failed", exc_info=True)
                 await asyncio.sleep(30)
                 continue
 
@@ -1295,7 +1304,25 @@ async def _autonomous_cycle(
 
 
 async def _auto_retrain_callback() -> None:
-    """Callback for the auto-retrain scheduler."""
+    """Callback for the auto-retrain scheduler.
+
+    Audit I-014: auto-retrain must not overwrite the clean full-history models
+    with a tiny recent window. Only run when the clean-label training history
+    has enough records (aligned with scripts/train_traders_clean.py).
+    """
+    min_clean = int(os.getenv("NEXUS_AUTO_RETRAIN_MIN_RECORDS", "1000"))
+    try:
+        r = await _get_redis()
+        n = await r.llen("nexus:features:history:XAUUSD")
+        if n < min_clean:
+            logger.info(
+                "Auto-retrain skipped: clean history has %d/%d records "
+                "(waiting for future-label accumulation)", n, min_clean,
+            )
+            return
+    except Exception:
+        logger.warning("Auto-retrain history check failed — skipping cycle", exc_info=True)
+        return
     cfg = get_current_config()
     symbols = os.getenv("STREAM_SYMBOLS", "XAUUSD").split(",")
     await _run_training(["ml", "dl", "rl"], symbols, [cfg.operational_tf])
@@ -1980,7 +2007,10 @@ async def _build_lifecycle_episodes_from_memory() -> list[dict]:
     """Convert TradeMemory records into lifecycle training episodes."""
     try:
         mem = get_trade_memory()
-        records = mem._records  # list[TradeRecord]
+        # FIX (audit F-lifecycle): TradeMemory stores records in _trades
+        # (there is no _records attribute) — the old attribute name made
+        # lifecycle retraining crash before it ever ran.
+        records = list(mem._trades)  # list[TradeRecord]
         episodes = []
         r = await _get_redis()
         for rec in records:
@@ -2019,7 +2049,7 @@ async def _build_lifecycle_episodes_from_memory() -> list[dict]:
                 "final_pnl_pips": pnl,
                 "regime": rec.regime or "RANGING",
                 "quality_score": 60.0,
-                "open_time": str(rec.opened_at or ""),
+                "open_time": str(rec.closed_at or ""),
                 "bars": bars,
             })
         return episodes
@@ -2032,8 +2062,8 @@ async def _retrain_lifecycle_if_enough_data() -> None:
     """Retrain lifecycle model when enough TradeMemory records are available."""
     try:
         mem = get_trade_memory()
-        if len(mem._records) < 10:
-            logger.info("lifecycle retrain skipped — only %d records", len(mem._records))
+        if len(mem._trades) < 10:
+            logger.info("lifecycle retrain skipped — only %d records", len(mem._trades))
             return
         episodes = await _build_lifecycle_episodes_from_memory()
         if not episodes:

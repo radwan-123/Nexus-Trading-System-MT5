@@ -46,12 +46,13 @@ def event_loop():
 # ── Mock Redis ────────────────────────────────────────────────────────────────
 
 class FakeRedis:
-    """In-memory Redis mock supporting streams, cache, and pub/sub."""
+    """In-memory Redis mock supporting streams, cache, lists, and pub/sub."""
 
     def __init__(self) -> None:
         self._cache: dict[str, str] = {}
         self._streams: dict[str, list[dict[str, str]]] = {}
         self._groups: dict[str, set[str]] = {}
+        self._lists: dict[str, list[str]] = {}
 
     async def ping(self) -> bool:
         return True
@@ -77,6 +78,22 @@ class FakeRedis:
 
     async def delete(self, key: str) -> int:
         return 1 if self._cache.pop(key, None) else 0
+
+    # ── Lists (used by the news Sentinel's alert list) ────────────────────────
+
+    async def lpush(self, key: str, value: str) -> int:
+        self._lists.setdefault(key, []).insert(0, value)
+        return len(self._lists[key])
+
+    async def ltrim(self, key: str, start: int, end: int) -> None:
+        self._lists[key] = self._lists.get(key, [])[start : end + 1]
+
+    async def lrange(self, key: str, start: int, end: int) -> list[str]:
+        values = self._lists.get(key, [])
+        return values[start:] if end < 0 else values[start : end + 1]
+
+    async def expire(self, key: str, ttl: int) -> int:
+        return 1 if (key in self._cache or key in self._lists) else 0
 
     async def publish(self, channel: str, message: str) -> int:
         return 1
@@ -241,10 +258,9 @@ def sample_news_item() -> NewsItem:
 @pytest_asyncio.fixture()
 async def api_client(redis_client: RedisClient) -> AsyncIterator[AsyncClient]:
     """Build an AsyncClient wired to the nexus-api app with mocked deps."""
-    from services.nexus_api.main import create_app
+    from services.nexus_api.main import app
     from services.nexus_api.deps import get_redis, get_duckdb
 
-    app = create_app()
     mock_db = AsyncMock()
     mock_db.query = AsyncMock(return_value=[])
 

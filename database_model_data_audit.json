@@ -1,0 +1,152 @@
+{
+  "audit": {
+    "project": "Nexus Trading System (MT5)",
+    "root": "D:/Nexus-Trading-System-MT5_CLEAN",
+    "mode": "read-only",
+    "no_modifications": true,
+    "performed_at": "2026-11-19T00:15:00+03:00"
+  },
+  "final_classification": "D",
+  "classification_legend": {
+    "A": "candles only, no model data",
+    "B": "candles + features, no labels/dataset",
+    "C": "candles + features + labels, no valid weights",
+    "D": "training dataset + saved models, live usage not fully proven",
+    "E": "full pipeline proven and wired to live decisions"
+  },
+  "verdict_ar": "قاعدة البيانات تحتوي على: شموع + Features (خارج القاعدة) + Labels وDataset تدريب + نماذج فعلية قابلة للتحميل، مربوطة جزئياً بالقرار الحي (D).",
+  "databases": [
+    {
+      "path": "data/nexus.duckdb",
+      "type": "duckdb",
+      "size_bytes": 21770240,
+      "last_modified": "2026-11-18T17:07:10",
+      "tables": {
+        "ohlcv": {
+          "rows": 115471,
+          "unique_rows": 74344,
+          "full_duplicates": 41127,
+          "columns": ["symbol", "timeframe", "open", "high", "low", "close", "volume", "timestamp"],
+          "column_types": {"open": "DOUBLE", "high": "DOUBLE", "low": "DOUBLE", "close": "DOUBLE", "volume": "DOUBLE", "timestamp": "TIMESTAMP WITH TIME ZONE"},
+          "nulls_ohlcv": 0,
+          "ohlc_violations": 0,
+          "zero_volume_rows": 0,
+          "missing_columns": ["tick_volume", "real_volume", "spread"],
+          "groups": [
+            {"symbol": "XAUUSD", "timeframe": "D1", "rows": 1487, "first": "2024-01-02T03:00", "last": "2026-11-18T03:00", "dupes": 743},
+            {"symbol": "XAUUSD", "timeframe": "H1", "rows": 11432, "first": "2024-01-02T04:00", "last": "2026-11-18T17:00", "dupes": 5004},
+            {"symbol": "XAUUSD", "timeframe": "H4", "rows": 8915, "first": "2024-01-02T03:00", "last": "2026-11-18T15:00", "dupes": 4453},
+            {"symbol": "XAUUSD", "timeframe": "M15", "rows": 20958, "first": "2026-01-13T00:30", "last": "2026-11-18T17:00", "dupes": 5010},
+            {"symbol": "XAUUSD", "timeframe": "M5", "rows": 19943, "first": "2026-08-05T13:05", "last": "2026-11-18T17:05", "dupes": 5034},
+            {"symbol": "BTCUSD", "timeframe": "D1", "rows": 1971, "first": "2024-01-02T03:00", "last": "2026-11-17T03:00", "dupes": 985},
+            {"symbol": "BTCUSD", "timeframe": "H1", "rows": 11289, "first": "2024-07-30T13:00", "last": "2026-11-17T05:00", "dupes": 4995},
+            {"symbol": "BTCUSD", "timeframe": "H4", "rows": 10003, "first": "2024-07-31T07:00", "last": "2026-11-17T03:00", "dupes": 4999},
+            {"symbol": "BTCUSD", "timeframe": "M15", "rows": 10068, "first": "2026-09-25T04:00", "last": "2026-11-17T05:00", "dupes": 4975},
+            {"symbol": "BTCUSD", "timeframe": "M5", "rows": 19405, "first": "2026-09-07T17:05", "last": "2026-11-17T07:10", "dupes": 4929}
+          ]
+        },
+        "ticks": {"rows": 51633, "columns": ["symbol", "bid", "ask", "spread", "timestamp"], "range": {"symbol": "XAUUSD", "first": "2026-11-14T02:54:59", "last": "2026-11-18T23:11:09"}, "tick_duplicates": 1},
+        "trades": {"rows": 4, "note": "صفقات حقيقية 2026-11-18، strategy=automl، تذاكر MT5", "symbols": ["XAUUSDs"], "pnl_usd_total": 2048.07},
+        "execution_journal_deals": {"rows": 0},
+        "execution_journal_orders": {"rows": 0},
+        "execution_journal_slippage": {"rows": 0}
+      }
+    },
+    {
+      "path": "data/nexus_ext.duckdb",
+      "type": "duckdb",
+      "size_bytes": 1060864,
+      "tables": {"ohlcv_ext": {"rows": 17645, "source": "DUKASCOPY", "timeframe": "H1", "first": "2022-01-03T03:00", "last": "2024-01-14T02:00"}}
+    },
+    {
+      "path": "data/train_copy.duckdb",
+      "type": "duckdb",
+      "size_bytes": 19673088,
+      "tables": {"ohlcv": {"rows": 114712, "note": "نسخة قديمة من الشموع (حتى 2026-11-17)"}, "ticks": {"rows": 7737}, "trades": {"rows": 0}}
+    }
+  ],
+  "market_data": {
+    "is_real_not_synthetic": true,
+    "evidence": ["Dukascopy CSV file data/dukascopy/xauusd-h1-bid-2022-01-03-2024-01-14.csv", "consistent price ranges for XAUUSD/BTCUSD", "live ticks and trades on 2026-11-18"],
+    "time_gaps": "natural weekend gaps; XAUUSD M15/M5 history only from 2026",
+    "data_sources": ["MT5 live feed", "Dukascopy historical"]
+  },
+  "features": {
+    "stored_in_database": false,
+    "note": "لا توجد أعمدة Features داخل duckdb — تُبنى لحظياً وتُخزن في Redis/ملفات",
+    "computed_and_real": true,
+    "feature_names_count": 24,
+    "feature_names": ["ema_9", "ema_21", "ema_50", "ema_200", "rsi", "macd", "macd_histogram", "macd_signal", "bb_lower", "bb_mid", "bb_upper", "bb_bandwidth", "bb_pct_b", "stoch_k", "stoch_d", "vwap", "atr", "adx", "di_plus", "di_minus", "ichi_conversion", "ichi_base", "ichi_span_a", "ichi_span_b"],
+    "locations": [
+      {"location": "data/train_history_backup_pre_clean_20261118.jsonl", "size_bytes": 8862547, "real_values": true, "example": {"rsi": 77.37, "atr": 25.26, "adx": 39.94}},
+      {"location": "redis:nexus:features:history:XAUUSD", "items": 162, "real_values": true},
+      {"location": "redis:nexus:features:history:BTCUSD", "items": 4789, "real_values": true},
+      {"location": "redis:nexus:features:outcomes:XAUUSD", "items": 4, "contains_labels": true},
+      {"location": "models_store/XAUUSD/feature_names.json", "count": 24}
+    ]
+  },
+  "labels": {
+    "stored_in_database": false,
+    "exist": true,
+    "method": "triple_barrier (TP first=1, SL first=0, timeout by net move; -1 excluded)",
+    "code": "services/nexus_ml/labels.py",
+    "labelled_samples": 28774,
+    "total_candles": 29033,
+    "excluded_no_future": 259,
+    "class_balance": {"up": 0.357, "down": 0.643},
+    "future_based": true,
+    "in_redis_outcomes": true
+  },
+  "datasets": {
+    "stored_in_database": false,
+    "exist": true,
+    "walk_forward": {"symbol": "XAUUSD", "horizon_min": 60, "source": "Dukascopy H1 2022-01→2024-01", "folds": 7, "fold_example": {"train_n": 4070, "val_n": 744, "roc_auc": 0.6257}},
+    "files": ["models_store/XAUUSD/baseline_h60/report.json", "models_store/XAUUSD/baseline_h15/report.json", "models_store/XAUUSD/baseline_h60/backtest_gated.json", "data/train_copy.duckdb"],
+    "missing": ["dataset_id", "schema_version", "feature_schema_hash", "explicit train/val/test split files"]
+  },
+  "models": [
+    {"path": "models_store/traders/XGB_LGBM_SLTP.pkl", "size": 1969689, "modified": "2026-11-18T21:20", "loadable": true, "type": "XGBoost direction + LightGBM SL/TP", "live_used": true, "evidence": "services/nexus_ml/traders/ml_trader.py, strategy=automl trades 2026-11-18"},
+    {"path": "models_store/traders/dl_transformer.pkl", "size": 448393, "modified": "2026-11-18T21:43", "loadable": true, "type": "PyTorch transformer state dict", "live_used": false, "note": "غير مثبت استخدامه الحي"},
+    {"path": "models_store/traders/rl_ppo.pkl", "size": 101388, "modified": "2026-11-18T20:26", "loadable": true, "type": "PyTorch PPO state dict", "live_used": false, "note": "غير مثبت استخدامه الحي"},
+    {"path": "models_store/hmm_regime.pkl", "size": 2801, "modified": "2026-11-18T22:04", "loadable": true, "type": "HMM regime (is_fitted=True)", "live_used": true, "evidence": "regime_analyst.py"},
+    {"path": "models_store/XAUUSD/xgboost_direction.json", "size": 1329028, "modified": "2026-11-17T21:56", "loadable": true, "type": "XGBoost gbtree 800 trees", "live_used": true, "evidence": "ensemble.py load path"},
+    {"path": "models_store/XAUUSD/lgbm_regime.txt", "size": 2138202, "modified": "2026-11-17T21:56", "loadable": true, "type": "LightGBM regime", "live_used": true},
+    {"path": "models_store/XAUUSD/lstm_sequence.pt", "size": 307709, "modified": "2026-11-17T22:41", "loadable": true, "type": "PyTorch LSTM", "live_used": true, "evidence": "ensemble.py"},
+    {"path": "models_store/XAUUSD/isolation_anomaly.joblib", "size": 2871018, "modified": "2026-11-17T21:56", "loadable": false, "load_error": "invalid load key '\\x10'", "live_used": false},
+    {"path": "models_store/XAUUSD/rf_features.joblib", "size": 1545343, "modified": "2026-11-17T21:56", "loadable": false, "load_error": "invalid load key '\\x03'", "live_used": false},
+    {"path": "models_store/XAUUSD/baseline_h60/xgb_final.json", "size": 566311, "modified": "2026-11-17T22:59", "loadable": true, "type": "XGBoost baseline h60", "live_used": false, "note": "تاريخي"}
+  ],
+  "redis": {
+    "connected": true,
+    "url": "redis://localhost:6379",
+    "total_nexus_keys": 385,
+    "keys": [
+      {"pattern": "nexus:features:history:XAUUSD", "type": "list", "count": 162, "content": "features"},
+      {"pattern": "nexus:features:history:BTCUSD", "type": "list", "count": 4789, "content": "features"},
+      {"pattern": "nexus:features:outcomes:XAUUSD", "type": "list", "count": 4, "content": "features+labels"},
+      {"pattern": "nexus:strategy:item:*", "type": "string", "count": 370, "content": "استراتيجيات وصفية (نص)"},
+      {"pattern": "nexus:trade_memory:trades", "type": "string", "content": "trade memory"},
+      {"pattern": "nexus:trade_meta:*", "type": "string", "count": 4, "content": "سياق الصفقات"},
+      {"pattern": "nexus:ml:last_retrain_ts", "type": "string", "value": 1794941809.7},
+      {"pattern": "nexus:ml:last_retrain_result", "type": "string", "value": {"timestamp": "2026-11-17T18:56:49Z", "samples": 9844, "folds": 3, "models": {"XAUUSD": {"xgboost": true, "lgbm_regime": true, "lstm": false, "anomaly": true, "rf_importance": true, "sentiment": false}}}},
+      {"pattern": "nexus:ohlcv:*", "count": 0},
+      {"pattern": "nexus:training:*", "count": 0},
+      {"pattern": "nexus:model:*", "count": 0},
+      {"pattern": "nexus:dataset:*", "count": 0}
+    ]
+  },
+  "mlflow": {"present": false, "mlruns_dirs": 0, "note": "الكود يدعم MLflow اختيارياً (training.py) لكن لا runs محفوظة"},
+  "live_decision_link": {
+    "present": true,
+    "partial": true,
+    "evidence": ["run.py يشغّل services.nexus_ml", "ml_trader.py يحمّل XGB_LGBM_SLTP.pkl وينفّذ predict حياً", "ensemble.py يحمّل xgboost_direction.json / lgbm_regime.txt / lstm_sequence.pt", "4 صفقات strategy=automl بتاريخ 2026-11-18 في trades"],
+    "gaps": ["dl_transformer.pkl و rl_ppo.pkl غير مثبت استخدامهما", "ملفا joblib تالفان (isolation_anomaly, rf_features)"]
+  },
+  "issues": [
+    "41,127 صف شموع مكرر (~36%) في nexus.duckdb/ohlcv يحتاج تنظيفاً",
+    "ملفا models_store/XAUUSD/isolation_anomaly.joblib و rf_features.joblib لا يمكن تحميلهما",
+    "لا يوجد MLflow لتتبع التجارب",
+    "Features وLabels غير مخزنة كجداول في قاعدة البيانات (فقط Redis/ملفات/وقت التدريب)",
+    "MLflow metadata: لا dataset_id / schema_version / feature_schema_hash صريحة"
+  ]
+}

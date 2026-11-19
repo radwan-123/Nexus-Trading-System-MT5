@@ -425,7 +425,7 @@ def _check_port_conflicts(
     services: Dict[str, int],
     include_dashboard: bool,
     *,
-    auto_stop: bool = True,
+    auto_stop: bool = False,
 ) -> Dict[str, int]:
     """Return services whose ports are free. Auto-stops stale Nexus listeners once."""
     ports_to_check = dict(services)

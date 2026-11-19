@@ -13,7 +13,7 @@ agents:
       Technical analysis across multiple timeframes. Identifies key support/resistance,
       trend structure, chart patterns, and indicator confluences.
     model_cloud: deepseek-reasoner
-    model_local: llama3.3:70b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 1000
     temperature: 0.3
@@ -33,7 +33,7 @@ agents:
       Monitors economic calendar, breaking news, and sentiment shifts in real-time.
       Flags high-impact events and assesses their directional bias.
     model_cloud: deepseek-chat
-    model_local: mistral:7b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 600
     temperature: 0.2
@@ -52,7 +52,7 @@ agents:
       Analyzes cross-asset correlations, bond yields, commodities, and indices
       to identify macro regimes and intermarket divergences.
     model_cloud: deepseek-chat
-    model_local: qwen2.5:32b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 800
     temperature: 0.3
@@ -72,7 +72,7 @@ agents:
       Reads order flow, market depth, and microstructure signals. Identifies
       institutional activity, liquidity pools, and execution timing.
     model_cloud: deepseek-chat
-    model_local: phi4:14b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 600
     temperature: 0.2
@@ -93,7 +93,7 @@ agents:
       Constructs the strongest possible bullish thesis using all available data.
       Argues for long entries or against short entries with conviction scoring.
     model_cloud: deepseek-chat
-    model_local: qwen2.5:32b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 800
     temperature: 0.5
@@ -112,7 +112,7 @@ agents:
       Constructs the strongest possible bearish thesis using all available data.
       Argues for short entries or against long entries with conviction scoring.
     model_cloud: deepseek-chat
-    model_local: qwen2.5:32b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 800
     temperature: 0.5
@@ -131,7 +131,7 @@ agents:
       Weighs bull vs bear arguments, resolves conflicts between analysts,
       and produces the final trade decision with conviction and direction.
     model_cloud: deepseek-reasoner
-    model_local: llama3.3:70b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 1200
     temperature: 0.2
@@ -151,7 +151,7 @@ agents:
       Enforces all risk rules (INVIOLABLE). Calculates position sizing,
       validates every trade against risk limits, and manages drawdown controls.
     model_cloud: deepseek-reasoner
-    model_local: llama3.3:70b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 800
     temperature: 0.1
@@ -172,7 +172,7 @@ agents:
       Handles precise order execution via broker APIs. Optimizes entry timing,
       manages order types, and confirms fills.
     model_cloud: deepseek-chat
-    model_local: phi4:14b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 400
     temperature: 0.1
@@ -192,7 +192,7 @@ agents:
       Manages open positions post-entry. Handles TP scaling, trailing stops,
       time-based exits, and partial closes.
     model_cloud: deepseek-chat
-    model_local: phi4:14b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 600
     temperature: 0.2
@@ -213,7 +213,7 @@ agents:
       Orchestrates the agent pipeline per market session. Controls scan cadence,
       agent activation, and session transitions.
     model_cloud: deepseek-chat
-    model_local: mistral:7b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 400
     temperature: 0.1
@@ -232,7 +232,7 @@ agents:
       High-level portfolio oversight. Analyzes performance patterns, adjusts
       strategy weights, and provides weekly strategic recommendations.
     model_cloud: deepseek-reasoner
-    model_local: llama3.3:70b
+    model_local: llama3.2:3b
     enabled: true
     max_tokens: 1500
     temperature: 0.3

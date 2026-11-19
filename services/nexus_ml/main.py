@@ -87,6 +87,24 @@ class HealthResponse(BaseModel):
     models_loaded: dict[str, bool]
 
 
+class LstmStatusResponse(BaseModel):
+    symbol: str
+    model_path: str
+    fitted: bool
+    hparams: dict[str, Any] = {}
+    train_metrics: dict[str, float] = {}
+    seq_len: int = 0
+    input_features: int = 0
+    latest_signal: dict[str, Any] | None = None  # {direction, probability, scored_at} or null
+
+
+class SentimentStatusResponse(BaseModel):
+    symbol: str
+    configured: bool
+    reason: str
+    latest_scores: dict[str, float] | None = None
+
+
 # ── Application state ────────────────────────────────────────────────────────
 
 _ensemble: ModelEnsemble | None = None
@@ -97,6 +115,11 @@ _consumer_task: asyncio.Task[None] | None = None
 _training_in_progress: bool = False
 _last_signal_ts: dict[str, float] = {}
 _last_close_per_symbol: dict[str, float] = {}  # for label computation
+# F-01: pending record per (symbol, timeframe). A record is only pushed to the
+# training history AFTER the NEXT bar's close arrives, so the label is a true
+# forward-looking outcome (close[t+1] > close[t]) instead of describing the
+# bar that already produced the features.
+_pending_record_per_symbol: dict[tuple[str, str], dict[str, Any]] = {}
 SIGNAL_COOLDOWN_SEC = int(os.getenv("NEXUS_ML_SIGNAL_COOLDOWN_SEC", "60"))
 
 # Auto-retrain config
@@ -243,7 +266,8 @@ async def predict(symbol: str):
 
     if any_model_loaded:
         feature_array = ensemble.build_feature_array(features)
-        signal = ensemble.predict(feature_array)
+        sequence = await _build_lstm_sequence(symbol)
+        signal = ensemble.predict(feature_array, sequence=sequence)
     elif _rule_based is not None:
         signal = _rule_based.predict(features)
     else:
@@ -348,6 +372,54 @@ async def models_status(symbol: str | None = None):
         rule_based_active=not any_loaded and _rule_based is not None,
         symbol=target,
         per_symbol=per_symbol,
+    )
+
+
+@app.get("/api/ml/ensemble/lstm", response_model=LstmStatusResponse)
+async def lstm_status(symbol: str | None = None):
+    """LSTM sequence-model status + metrics + latest live signal (T7.2 UI)."""
+    sym = (symbol or (_RETRAIN_SYMBOLS[0] if _RETRAIN_SYMBOLS else "XAUUSD")).upper()
+    ensemble = _get_symbol_ensemble(sym)
+    lstm = ensemble.lstm
+    model_path = str(ensemble.model_dir / "lstm_sequence.pt")
+
+    latest: dict[str, Any] | None = None
+    if lstm.is_fitted:
+        seq = await _build_lstm_sequence(sym, seq_len=lstm.hp.get("seq_len", 20))
+        if seq is not None:
+            try:
+                d, conf = lstm.predict(seq[0])
+                latest = {
+                    "direction": "UP" if d == 1 else "DOWN",
+                    "probability": round(float(conf if d == 1 else 1 - conf), 4),
+                    "scored_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+            except Exception:
+                logging.getLogger(__name__).warning("LSTM live scoring failed", exc_info=True)
+
+    return LstmStatusResponse(
+        symbol=sym,
+        model_path=model_path,
+        fitted=lstm.is_fitted,
+        hparams=dict(lstm.hp),
+        train_metrics={k: round(float(v), 4) for k, v in lstm.train_metrics.items()},
+        seq_len=int(lstm.hp.get("seq_len", 20)),
+        input_features=int(getattr(lstm, "_input_size", 0) or 0),
+        latest_signal=latest,
+    )
+
+
+@app.get("/api/ml/ensemble/sentiment", response_model=SentimentStatusResponse)
+async def sentiment_status(symbol: str | None = None):
+    """Sentiment model status — currently NOT CONFIGURED (no trained file)."""
+    sym = (symbol or (_RETRAIN_SYMBOLS[0] if _RETRAIN_SYMBOLS else "XAUUSD")).upper()
+    ensemble = _get_symbol_ensemble(sym)
+    configured = bool(getattr(ensemble.sentiment, "is_fitted", False))
+    return SentimentStatusResponse(
+        symbol=sym,
+        configured=configured,
+        reason=("ready" if configured else "model not trained — no sentiment file in models_store; ensemble votes without it"),
+        latest_scores=None,
     )
 
 
@@ -556,19 +628,28 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
         # signals are NO_TRADE most of the time by design).
         try:
             from datetime import datetime, timezone as _tz
-            close = float(features_dict.get("close", 0))
-            # Label: compare current close to previous bar's close for this symbol.
-            # prev_close is NOT in the feature dict (nexus-features doesn't expose it),
-            # so we track the last seen close in-process.
-            prev_close = _last_close_per_symbol.get(symbol, close)
-            label = 1 if close > prev_close else 0
-            _last_close_per_symbol[symbol] = close
+            timeframe = str(raw.get("timeframe") or features_dict.get("timeframe") or "M5")
+            # F-02: full raw bar from the feature event when available (SL/TP
+            # and ATR targets need open/high/low/volume, which feature dicts
+            # deliberately exclude — including close!).
+            ev_ohlcv = {}
+            # The stream flattens dicts: ohlcv.open / ohlcv.high / ...
+            if any(k.startswith("ohlcv.") for k in raw):
+                for fld in ("open", "high", "low", "close", "volume"):
+                    try:
+                        ev_ohlcv[fld] = float(raw.get(f"ohlcv.{fld}", 0.0))
+                    except (TypeError, ValueError):
+                        ev_ohlcv[fld] = 0.0
+            elif isinstance(raw.get("ohlcv"), dict):
+                ev_ohlcv = raw["ohlcv"]
+            # close comes from the raw bar (features exclude it by design).
+            close = float(ev_ohlcv.get("close", 0) or features_dict.get("close", 0) or 0)
             ohlcv = {
-                "open": float(features_dict.get("open", 0)),
-                "high": float(features_dict.get("high", 0)),
-                "low": float(features_dict.get("low", 0)),
-                "close": close,
-                "volume": float(features_dict.get("volume", 0)),
+                "open": float(ev_ohlcv.get("open", features_dict.get("open", 0))),
+                "high": float(ev_ohlcv.get("high", features_dict.get("high", 0))),
+                "low": float(ev_ohlcv.get("low", features_dict.get("low", 0))),
+                "close": float(ev_ohlcv.get("close", 0)) or close,
+                "volume": float(ev_ohlcv.get("volume", features_dict.get("volume", 0))),
             }
             history_key = f"nexus:features:history:{symbol}"
             # Timestamp: features don't carry a bar timestamp; use the event's
@@ -578,14 +659,36 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
                 or raw.get("timestamp")
                 or datetime.now(_tz.utc).isoformat()
             )
-            record = json.dumps({
+
+            # ── F-01: forward-looking labeling ──────────────────────────
+            # Finalize the PREVIOUS pending record for this symbol+timeframe
+            # with the current close, then park this bar's record as pending.
+            # After a restart the first bar has no pending predecessor — it
+            # simply becomes the new pending record (one unlabeled sample is
+            # dropped per restart, which is the honest cost of avoiding a
+            # past-looking label).
+            key = (symbol, timeframe)
+            pending = _pending_record_per_symbol.get(key)
+            if (
+                pending is not None
+                and pending["close"] > 0
+                and close > 0
+                and close != pending["close"]  # same-bar re-publish guard
+            ):
+                labeled = dict(pending)
+                labeled["label"] = 1 if close > pending["close"] else 0
+                labeled["future_close"] = close
+                labeled["horizon_bars"] = 1
+                record = json.dumps(labeled)
+                await _redis.rpush(history_key, record)
+                await _redis.ltrim(history_key, -10000, -1)
+            _pending_record_per_symbol[key] = {
                 "features": numeric_features,
-                "label": label,
                 "ohlcv": ohlcv,
                 "timestamp": ts,
-            })
-            await _redis.rpush(history_key, record)
-            await _redis.ltrim(history_key, -10000, -1)
+                "close": close,
+                "timeframe": timeframe,
+            }
         except Exception:
             logger.debug("Failed to accumulate feature history", exc_info=True)
 
@@ -623,6 +726,39 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
 
 
 # ── Helper functions ──────────────────────────────────────────────────────────
+
+
+async def _build_lstm_sequence(symbol: str, seq_len: int = 20) -> np.ndarray | None:
+    """Build a (1, seq_len, n_features) LSTM input from the recent feature history.
+
+    Uses the last ``seq_len`` records of nexus:features:history:<symbol>,
+    aligned to the ensemble's persisted training column order, so the live
+    sequence matches exactly what training fed the model.
+    """
+    ensemble = _get_symbol_ensemble(symbol)
+    if not ensemble.lstm.is_fitted or not ensemble.feature_names:
+        return None
+    assert _redis is not None
+    try:
+        raw_list = await _redis.lrange(f"nexus:features:history:{symbol}", -seq_len, -1)
+        rows: list[list[float]] = []
+        for raw in raw_list:
+            try:
+                rec = json.loads(raw)
+                feats = rec.get("features", {})
+                if not feats:
+                    continue
+                rows.append([float(feats.get(k, 0.0) or 0.0) for k in ensemble.feature_names])
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+        if len(rows) < seq_len:
+            return None
+        seq = np.array(rows[-seq_len:], dtype=np.float32)[np.newaxis, ...]  # (1, T, F)
+        seq = np.nan_to_num(seq, nan=0.0, posinf=0.0, neginf=0.0)
+        return seq
+    except Exception:
+        logging.getLogger(__name__).warning("Failed to build LSTM sequence", exc_info=True)
+        return None
 
 
 async def _get_latest_features(symbol: str) -> dict[str, float] | None:

@@ -53,6 +53,16 @@ async def ml_predict(symbol: str):
 
 # ── /api/ml/traders/* — proxy to nexus-ml /api/traders/* ────────────────────
 
+@router.get("/ensemble/lstm")
+async def ensemble_lstm(symbol: str | None = None):
+    return await _proxy("GET", "/api/ml/ensemble/lstm", params={"symbol": symbol} if symbol else None)
+
+
+@router.get("/ensemble/sentiment")
+async def ensemble_sentiment(symbol: str | None = None):
+    return await _proxy("GET", "/api/ml/ensemble/sentiment", params={"symbol": symbol} if symbol else None)
+
+
 @router.get("/traders/status")
 async def traders_status():
     """All model statuses (ML, DL, RL)."""

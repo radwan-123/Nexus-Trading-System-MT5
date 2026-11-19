@@ -97,7 +97,7 @@ async def update_status(strategy_id: str, body: dict[str, Any]) -> Any:
     )
 
 
-@router.get("/{strategy_id}/mql5", response_class=None)
+@router.get("/{strategy_id}/mql5")
 async def export_mql5(strategy_id: str) -> dict[str, Any]:
     """Build a fully-formed MQL5 EA template for a strategy."""
     raw = await _proxy("GET", f"/api/strategies/{strategy_id}")

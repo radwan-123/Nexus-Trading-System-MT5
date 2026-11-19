@@ -35,13 +35,9 @@ class TestMarketAnalystAgent:
             mock_pat.return_value = ["bullish_engulfing"]
 
             with patch.object(agent, "_get_llm") as mock_llm:
-                mock_response = AsyncMock()
-                mock_response.content = "Strong uptrend on M15 with RSI at 55"
-                mock_chain = AsyncMock()
-                mock_chain.ainvoke = AsyncMock(return_value=mock_response)
-                mock_llm.return_value.__or__ = lambda self, other: mock_chain
-
-                result = await agent.invoke(state)
+                mock_response = type("Resp", (), {"content": "Strong uptrend on M15 with RSI at 55"})()
+                with patch.object(agent, "_invoke_with_budget", new_callable=AsyncMock, return_value=mock_response):
+                    result = await agent.invoke(state)
 
             assert result["technical_analysis"] != ""
             assert isinstance(result["messages"], list)

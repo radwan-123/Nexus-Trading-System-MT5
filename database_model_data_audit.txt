@@ -1,0 +1,200 @@
+================================================================================
+ تقرير تدقيق قاعدة البيانات — هل توجد بيانات نماذج فعلية؟
+ المشروع: Nexus Trading System (MT5) — D:\Nexus-Trading-System-MT5_CLEAN
+ نوع الفحص: قراءة فقط (لا تعديل، لا حذف، لا تدريب)
+ تاريخ الفحص: 2026-11-19 00:15+03 (توقيت الجهاز)
+================================================================================
+
+الحكم النهائي (التصنيف):
+--------------------------------------------------------------------------------
+    التصنيف: D
+    D = Dataset تدريب موجود + نماذج محفوظة قابلة للتحميل، لكن الاستخدام الحي
+        غير مثبت بشكل كامل/مستمر (يوجد مسار تحميل حي في run.py ونشاط
+        إعادة تدريب حديث، لكن ليس هناك دليل تشغيل حي متصل بنقطة القرار الآن).
+
+قاعدة البيانات تحتوي على:
+    شموع خام (OHLCV) ✔
+    Features محسوبة (خارج القاعدة: ملفات + Redis + تاريخ تدريب) ✔
+    Labels تدريبية ✔ (مولّدة وقت التدريب بأسلوب Triple-Barrier، غير مخزنة في القاعدة)
+    Dataset تدريب ✔ (walk-forward folds موثقة في report.json + نسخة train_copy.duckdb)
+    نماذج فعلية ✔ (أوزان قابلة للتحميل + metadata + مسار استدعاء حي في run.py)
+
+ملاحظة مهمة: قاعدة البيانات نفسها (duckdb) لا تحتوي إلا على شموع وتيك وصفقات.
+كل ما يتعلق بالنماذج يوجد في models_store/ و Redis — وليس داخل قاعدة البيانات.
+
+================================================================================
+1) جرد قواعد البيانات
+================================================================================
+النوع: DuckDB  (الإصدار المستخدم للفحص: 1.5.6)
+
+| المسار                        | الحجم     | آخر تعديل        |
+|-------------------------------|-----------|------------------|
+| data/nexus.duckdb             | 21 MB     | 2026-11-18 17:07 |
+| data/nexus_ext.duckdb         | 1.1 MB    | 2026-11-17 04:47 |
+| data/train_copy.duckdb        | 19 MB     | 2026-11-17 05:11 |
+
+الجداول (nexus.duckdb):
+| الجدول                    | الصفوف  | الأعمدة                                                        |
+|---------------------------|---------|----------------------------------------------------------------|
+| ohlcv                     | 115,471 | symbol, timeframe, open, high, low, close, volume, timestamp   |
+| ticks                     |  51,633 | symbol, bid, ask, spread, timestamp                            |
+| trades                    |       4 | id, symbol, side, entry/exit, pnl, session, conviction, strategy |
+| execution_journal_deals   |       0 | —                                                               |
+| execution_journal_orders  |       0 | —                                                               |
+| execution_journal_slippage|       0 | —                                                               |
+
+الجداول (nexus_ext.duckdb): ohlcv_ext = 17,645 صف
+الجداول (train_copy.duckdb): نسخة قديمة من ohlcv (114,712) + ticks (7,737)، trades = 0
+
+الرموز والفواصل الزمنية (nexus.duckdb / ohlcv):
+| الرمز   | TF  | صفوف  | أول timestamp          | آخر timestamp          |
+|---------|-----|-------|------------------------|------------------------|
+| XAUUSD  | D1  | 1,487 | 2024-01-02 03:00       | 2026-11-18 03:00       |
+| XAUUSD  | H1  | 11,432| 2024-01-02 04:00       | 2026-11-18 17:00       |
+| XAUUSD  | H4  | 8,915 | 2024-01-02 03:00       | 2026-11-18 15:00       |
+| XAUUSD  | M15 | 20,958| 2026-01-13 00:30       | 2026-11-18 17:00       |
+| XAUUSD  | M5  | 19,943| 2026-08-05 13:05       | 2026-11-18 17:05       |
+| BTCUSD  | D1  | 1,971 | 2024-01-02 03:00       | 2026-11-17 03:00       |
+| BTCUSD  | H1  | 11,289| 2024-07-30 13:00       | 2026-11-17 05:00       |
+| BTCUSD  | H4  | 10,003| 2024-07-31 07:00       | 2026-11-17 03:00       |
+| BTCUSD  | M15 | 10,068| 2026-09-25 04:00       | 2026-11-17 05:00       |
+| BTCUSD  | M5  | 19,405| 2026-09-07 17:05       | 2026-11-17 07:10       |
+
+nexus_ext.duckdb / ohlcv_ext: DUKASCOPY H1 — 17,645 صف (2022-01-03 → 2024-01-14)
+مصدر خارجي ملف: data/dukascopy/xauusd-h1-bid-2022-01-03-2024-01-14.csv (بيانات
+Dukascopy حقيقية تاريخية لفترة 2022–2024، وهي نفس فترة تدريب report.json).
+
+================================================================================
+2) فحص بيانات السوق الخام (OHLCV)
+================================================================================
+أعمدة موجودة: symbol ✔ timeframe ✔ timestamp ✔ open ✔ high ✔ low ✔ close ✔ volume ✔
+أعمدة غير موجودة: tick_volume ✖ real_volume ✖ spread ✖ (spread موجود فقط في ticks)
+
+- عدد الشموع: 115,471 | شموع فريدة (symbol,tf,ts): 74,344
+- تكرارات كاملة: 41,127 صف مكرر (~36% من الجدول!) — مشكلة جودة حقيقية
+  (كل المجموعات بها تكرارات، أقلها D1: 743 مكرر من 1,487)
+- القيم الناقصة (NULL في OHLCV): 0
+- أخطاء OHLC (high<low أو خروج open/close عن المدى): 0
+- volume = 0: 0 صف (لكن الحجم من مصدر MT5 وليس real_volume)
+- الفجوات الزمنية: نعم، فجوات طبيعية (عطلات نهاية الأسبوع للذهب) + تغطية M15/M5
+  للذهب تبدأ 2026 فقط (بيانات الدقائق القديمة غير موجودة).
+- مصدر البيانات: MT5 (أسعار واقعية مستمرة حتى 2026-11-18) + Dukascopy (تاريخي).
+- طبيعة البيانات: حقيقية (وليست synthetic) — الأسعار متسقة وفق نطاقات Gold/BTC
+  الفعلية، ومصدر Dukascopy ملف حقيقي معروف.
+- ticks: 51,633 تيك لـ XAUUSD (2026-11-14 → 2026-11-18) — بيانات حية حديثة.
+- trades: 4 صفقات حقيقية من 2026-11-18 (strategy=automl، أرقام تذاكر MT5).
+
+================================================================================
+3) فحص المؤشرات والخصائص (Features)
+================================================================================
+داخل قاعدة البيانات: لا توجد أي أعمدة Features في duckdb (لا rsi/ema/atr/...).
+الميزات محسوبة ومخزنة خارج القاعدة:
+
+| الموقع | المحتوى | الحالة |
+|--------|---------|--------|
+| data/train_history_backup_pre_clean_20261118.jsonl | 8.8 MB سجل عينات بقيم كاملة: ema_9/21/50/200, rsi, macd(+hist/signal), bb_*, stoch_k/d, vwap, atr, adx, di_plus/minus ... | قيم حقيقية غير أصفار (rsi=77.36, atr=25.25...) ✔ |
+| Redis nexus:features:history:XAUUSD | قائمة 162 عنصرًا بميزات كاملة حديثة | قيم حقيقية ✔ |
+| Redis nexus:features:history:BTCUSD | قائمة 4,789 عنصرًا | قيم حقيقية ✔ |
+| Redis nexus:features:outcomes:XAUUSD | قائمة 4 عناصر بميزات + label + outcome_weight | ✔ |
+| models_store/XAUUSD/feature_names.json | 24 اسم ميزة مطابقة للنموذج | ✔ |
+
+الحكم: Features موجودة فعليًا ومحسوبة (ليست أسماء أعمدة فارغة)، لكنها غير مخزنة
+كجدول تاريخي في قاعدة البيانات — تُبنى لحظيًا وتُحفظ في Redis/ملفات.
+
+================================================================================
+4) فحص Labels التدريب
+================================================================================
+- داخل قاعدة البيانات: لا يوجد جدول labels/target/future_return (غير مخزنة في duckdb).
+- لكن توجد فعليًا في مسار التدريب:
+  * services/nexus_ml/labels.py — دالة triple_barrier_labels():
+    label=1 إذا لمست TP أولًا، label=0 إذا لمست SL أولًا، وtimeout حسب الحركة
+    الصافية بعد التكلفة. الشموع التي ليس لها نافذة مستقبلية تحصل على -1 وتُستبعد.
+  * models_store/XAUUSD/baseline_h60/report.json:
+    candles=29,033 | labelled=28,774 | توزيع الأصناف: up=35.7% / down=64.3%
+    (أي 259 شمعة بلا label لأنها في نهاية السلسلة بلا مستقبل — سلوك صحيح).
+  * Redis nexus:features:outcomes:XAUUSD — 4 عناصر تتضمن "label": 1 و outcome_weight.
+- هل label مبني على المستقبل؟ نعم — Triple-barrier على نافذة مستقبلية (هذا صحيح منهجيًا).
+- مكررة؟ لا يوجد دليل تكرار labels؛ الـ folds مسيّرة زمنيًا (walk-forward) بدون تسريب.
+
+الحكم: توجد Labels فعلية (28,774 عينة موثقة)، لكنها تُبنى وقت التدريب ولا تُخزن في القاعدة.
+
+================================================================================
+5) فحص Datasets التدريب
+================================================================================
+- لا يوجد جدول dataset/training/samples داخل duckdb.
+- الموجود فعليًا:
+  * models_store/XAUUSD/baseline_h60/report.json — Dataset موثق:
+    29,033 شمعة، 28,774 مصنّفة، 7+ walk-forward folds (2022→2024 من Dukascopy H1)،
+    لكل fold: train_n / val_n / فترات تدريب وتحقق / accuracy / precision / recall /
+    f1 / roc_auc / threshold. مثال fold: train_n=4,070, val_n=744.
+  * models_store/XAUUSD/baseline_h15/report.json — نفس البنية لـ horizon=15.
+  * models_store/XAUUSD/baseline_h60/backtest_gated.json — backtest بتكلفة
+    (spread+slippage) على عتبات 0.5–0.65 مع PnL وdrawdown.
+  * data/train_copy.duckdb — نسخة شموع للتدريب (19 MB).
+- غير موجود: dataset_id صريح، schema_version، feature_schema_hash كحقول منفصلة
+  (الربط يتم ضمنيًا عبر feature_names.json = 24 ميزة مطابقة لمدخلات النماذج).
+
+================================================================================
+6) فحص النماذج والأوزان
+================================================================================
+| الملف | الحجم | آخر تعديل | قابل للتحميل؟ | النوع | الدليل |
+|-------|-------|-----------|----------------|-------|--------|
+| models_store/traders/XGB_LGBM_SLTP.pkl | 1.9 MB | 11-18 21:20 | نعم ✔ | dict: dir_model (XGBoost) + sl_model + tp_model + feature_names + performance | Trader حي "ml" |
+| models_store/traders/dl_transformer.pkl | 448 KB | 11-18 21:43 | نعم ✔ | dict: model_state_dict + n_features + seq_len + means/stds + performance | غير مربوط بتحميل حي واضح |
+| models_store/traders/rl_ppo.pkl | 101 KB | 11-18 20:26 | نعم ✔ | dict: model_state_dict + obs_dim + means/stds + performance | غير مربوط بتحميل حي واضح |
+| models_store/hmm_regime.pkl | 2.8 KB | 11-18 22:04 | نعم ✔ | dict: HMM model + is_fitted=True + n_states | يستخدمه regime_analyst |
+| models_store/XAUUSD/xgboost_direction.json | 1.3 MB | 11-17 21:56 | صيغة XGBoost سليمة ✔ | تصنيف (gbtree, 800 شجرة) | ensemble.py يحمّله |
+| models_store/XAUUSD/lgbm_regime.txt | 2.1 MB | 11-17 21:56 | نعم ✔ | LightGBM أنظمة السوق | ensemble.py |
+| models_store/XAUUSD/lstm_sequence.pt | 308 KB | 11-17 22:41 | نعم ✔ (PyTorch state) | LSTM تسلسلي | ensemble.py |
+| models_store/XAUUSD/isolation_anomaly.joblib | 2.9 MB | ✖ فشل التحميل (invalid load key '\x10') | صيغة joblib تالف/غير متوافق | كشف شذوذ | محمّل في ensemble.py لكنه لا يُفتح بإصدار pickle الحالي |
+| models_store/XAUUSD/rf_features.joblib | 1.5 MB | ✖ فشل التحميل (invalid load key '\x03') | صيغة تالف/غير متوافق | RF أهمية الميزات | محمّل في ensemble.py لكنه لا يُفتح |
+| models_store/XAUUSD/baseline_h60/xgb_final.json | 566 KB | 11-17 22:59 | نعم ✔ | XGBoost baseline h60 | تاريخي |
+
+ملاحظات:
+- ملفا joblib يفشلان في unpickling بالإصدار الحالي (سجل أحدث التدريبات 11-17
+  يقول xgboost/lgbm/anomaly/rf = true، لكن التحقق الفعلي بالتحميل فشل لهذين الاثنين).
+- metadata التدريب الأحدث في Redis (nexus:ml:last_retrain_result، 2026-11-17 18:56):
+  samples=9,844, folds=3, XGBoost/LGBM/anomaly/rf=OK، lstm=false، sentiment=false.
+- لا يوجد mlruns/ أو mlflow artifacts في المشروع — MLflow غير مستخدم فعليًا
+  (الكود يدعمه اختياريًا في training.py لكن لم يُخزَّن أي run).
+
+================================================================================
+7) فحص Redis
+================================================================================
+Redis يعمل (PONG) على localhost:6379 — 385 مفتاح nexus:*.
+
+| نمط المفتاح | موجود؟ | عدد | المحتوى |
+|-------------|--------|-----|---------|
+| nexus:features:history:XAUUSD | نعم | 162 عنصر (list) | ميزات كاملة حديثة — ليست cache فقط |
+| nexus:features:history:BTCUSD | نعم | 4,789 عنصر (list) | ميزات كاملة |
+| nexus:features:outcomes:XAUUSD | نعم | 4 عناصر (list) | ميزات + label + outcome_weight |
+| nexus:strategy:item:* | نعم | ~370 (string) | وصف استراتيجيات (نص إرشادي) |
+| nexus:trade_memory:trades / :metrics | نعم | 2 (string) | سجل صفقات ذاكرة التداول |
+| nexus:trade_meta:* / nexus:trade:entry_ctx:* | نعم | 8 | سياق إدخال الصفقات الحية |
+| nexus:ml:last_retrain_ts / :last_retrain_result | نعم | 2 | 2026-11-17 18:56 / ملخص إعادة تدريب |
+| nexus:risk:* | نعم | 2 | PnL يومي |
+| nexus:ohlcv:* / nexus:training:* / nexus:model:* / nexus:dataset:* | لا | 0 | — |
+
+MLflow: غير موجود (لا مجلد mlruns ولا خادم).
+
+================================================================================
+8) الجدول الختامي
+================================================================================
+| العنصر            | موجود؟ | العدد/الحجم | صالح؟ | مستخدم حياً؟ | الدليل |
+|-------------------|--------|-------------|-------|--------------|--------|
+| OHLCV             | نعم    | 115,471 صف | نعم (مع 41K تكرار) | نعم (MT5 live feed) | nexus.duckdb/ohlcv |
+| RSI/Features      | نعم    | 24 ميزة     | نعم (قيم حقيقية) | نعم (Redis + عند التنبؤ) | feature_names.json + Redis features |
+| Labels            | نعم    | 28,774 عينة | نعم (Triple-barrier) | وقت التدريب فقط | labels.py + report.json |
+| Dataset           | نعم    | 29,033 شمعة، 7+ folds | نعم (walk-forward) | وقت التدريب فقط | report.json + train_copy.duckdb |
+| Model weights     | نعم    | 10 ملفات    | 8 صالحة / 2 joblib تالفة | XGB_LGBM_SLTP + hmm + ensemble | تحميل فعلي ناجح |
+| MLflow            | لا     | 0           | — | لا | لا يوجد mlruns |
+| Live decision link| جزئي   | run.py + ml_trader.py + ensemble.py | نعم (كود) | جزئي (4 صفقات automl بتاريخ 11-18) | trades table + Redis trade_meta |
+
+================================================================================
+الحكم النهائي
+================================================================================
+قاعدة البيانات تحتوي على: شموع + Features (خارج القاعدة) + Labels وDataset تدريب
++ نماذج فعلية قابلة للتحميل، ومربوطة جزئيًا بالقرار الحي (تصنيف D — قريب من E
+لكن: ملفا joblib تالفة، MLflow غائب، والتكرارات الكبيرة في ohlcv تحتاج تنظيفًا،
+وهناك نموذجان traders غير مثبت استخدامهما الحي).
+================================================================================

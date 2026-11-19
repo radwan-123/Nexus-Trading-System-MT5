@@ -103,6 +103,8 @@ class FeatureEvent(Event):
     symbol: str = ""
     timeframe: str = ""
     features: dict[str, float | str] = Field(default_factory=dict)
+    # F-02: raw completed bar accompanying the features (open/high/low/close/volume).
+    ohlcv: dict[str, float] = Field(default_factory=dict)
 
 
 # ── Agent Events ─────────────────────────────────────────────────────────────

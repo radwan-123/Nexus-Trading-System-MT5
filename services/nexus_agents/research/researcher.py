@@ -774,8 +774,11 @@ class StrategyResearcher:
         )
 
         try:
+            # FIX (audit): local CPU llama3.2:3b needs >60s per call — the old
+            # 60s budget killed every research LLM call before the model had
+            # time to answer.
             resp = await asyncio.wait_for(
-                asyncio.to_thread(llm.invoke, prompt), timeout=60.0,
+                asyncio.to_thread(llm.invoke, prompt), timeout=float(os.getenv("NEXUS_LLM_REQUEST_TIMEOUT_SEC", "600")),
             )
         except Exception:
             await logger.aexception("research.llm_call_failed")

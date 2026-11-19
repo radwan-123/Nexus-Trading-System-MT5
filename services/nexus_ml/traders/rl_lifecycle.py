@@ -530,10 +530,13 @@ class RLLifecycleAgent:
             action = "CLOSE_NOW"
         elif pnl > atr * 1.5 and not state.regime == "RANGING":
             action = "TAKE_PARTIAL_50PCT"
-        elif pnl > atr * 0.8:
-            action = "MOVE_SL_BREAKEVEN"
+        # FIX (audit): TRAIL check must precede BREAKEVEN — under the old
+        # ordering pnl > 1.2 ATR always matched the looser >0.8 breakeven
+        # branch first and TRAIL_SL_1ATR was unreachable.
         elif pnl > atr * 1.2:
             action = "TRAIL_SL_1ATR"
+        elif pnl > atr * 0.8:
+            action = "MOVE_SL_BREAKEVEN"
         elif bars_ratio > 0.85:
             action = "CLOSE_NOW"
         else:

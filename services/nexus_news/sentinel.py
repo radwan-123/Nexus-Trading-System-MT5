@@ -15,8 +15,11 @@ Redis keys written:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import inspect
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -51,6 +54,13 @@ BLACKOUT_TTL_SEC  = 3600
 MAX_ALERTS        = 30
 BLACKOUT_MIN      = 30        # minutes before/after HIGH event to block trading
 SENTINEL_POLL_SEC = 60        # re-scan every 60s
+
+# Cross-scan de-duplication.  The Sentinel re-reads the same cached news and
+# the same calendar events on every cycle, so an alert is emitted only once
+# per TTL window instead of flooding the alert list on every poll.
+ALERT_DEDUP_TTL_SEC = 6 * 3600
+ALERT_DEDUP_MAX     = 1000      # hard cap on the in-memory dedup table
+_alerted: dict[str, float] = {}  # dedup key -> monotonic expiry
 
 # Keywords that always trigger HIGH classification regardless of source
 _HIGH_KWORDS = frozenset({
@@ -93,6 +103,26 @@ def _gold_relevance(text: str) -> bool:
     """True if the headline is relevant to gold/USD trading."""
     lower = text.lower()
     return any(kw in lower for kw in _GOLD_KWORDS)
+
+
+def _dedup_key(source: str, title: str, moment: str | None) -> str:
+    """Stable identity of an alert so a cached item is emitted only once."""
+    basis = f"{source}|{title}|{moment or ''}"
+    return hashlib.sha1(basis.encode("utf-8", "ignore")).hexdigest()
+
+
+def _should_emit(key: str) -> bool:
+    """True the first time ``key`` is seen within ALERT_DEDUP_TTL_SEC."""
+    now = time.monotonic()
+    for stale in [k for k, exp in _alerted.items() if exp <= now]:
+        del _alerted[stale]
+    if key in _alerted:
+        return False
+    _alerted[key] = now + ALERT_DEDUP_TTL_SEC
+    if len(_alerted) > ALERT_DEDUP_MAX:
+        for k in sorted(_alerted, key=_alerted.get)[: ALERT_DEDUP_MAX // 2]:
+            del _alerted[k]
+    return True
 
 
 def _alert_dict(
@@ -173,21 +203,28 @@ async def _check_blackout(r, calendar_events: list[dict]) -> dict:
     return result
 
 
-async def scan_once(r, fetcher=None, calendar=None) -> dict[str, Any]:
-    """Run a single sentinel scan: fetch news + calendar, classify, push alerts.
+async def scan_once(r, news_provider=None, calendar=None) -> dict[str, Any]:
+    """Run a single sentinel scan over cached news + the economic calendar.
+
+    ``news_provider`` is a zero-argument callable returning the news the
+    periodic poll already collected (``main._cached_news``).  The Sentinel
+    never fetches on its own: both consumers share one ``NewsFetcher`` and
+    ``fetch_all()`` owns de-duplication and API-quota accounting, so a second
+    call would only waste quota and race the shared dedup cache.
 
     Returns {"alerts_added": int, "blackout": dict}
     """
-    from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     added = 0
 
     # ── News items ────────────────────────────────────────────────────────
-    new_items: list[dict] = []
-    if fetcher is not None:
+    new_items: list[tuple[str, dict[str, Any]]] = []
+    if news_provider is not None:
         try:
-            raw = await fetcher.fetch("XAUUSD")
-            for item in raw[:20]:
+            raw = news_provider()
+            if inspect.isawaitable(raw):
+                raw = await raw
+            for item in list(raw or [])[:20]:
                 if isinstance(item, dict):
                     headline = item.get("headline", item.get("title", ""))
                 elif hasattr(item, "headline"):
@@ -212,9 +249,11 @@ async def scan_once(r, fetcher=None, calendar=None) -> dict[str, Any]:
                         published_at=pub,
                         gold_relevant=relevant,
                     )
-                    new_items.append(alert)
+                    new_items.append((_dedup_key("news_feed", headline, pub), alert))
         except Exception as exc:
-            logger.debug("sentinel: news fetch failed: %s", exc)
+            # Never let a missing/broken news source take the scan down — the
+            # calendar and blackout checks below must always run.
+            logger.debug("sentinel: cached news unavailable: %s", exc)
 
     # ── Calendar events ───────────────────────────────────────────────────
     cal_dicts: list[dict] = []
@@ -255,13 +294,16 @@ async def scan_once(r, fetcher=None, calendar=None) -> dict[str, Any]:
                         currency=currency,
                         gold_relevant=relevant,
                     )
-                    new_items.append(alert)
+                    new_items.append((_dedup_key("calendar", str(name), ev_time_str), alert))
         except Exception as exc:
             logger.debug("sentinel: calendar fetch failed: %s", exc)
 
-    # Push all new alerts (dedup by title in last 30min would be ideal but
-    # lpush+ltrim is simpler and fast enough for this use case)
-    for alert in new_items:
+    # Emit each alert only once per ALERT_DEDUP_TTL_SEC window: the same cached
+    # news and calendar events are re-passed on every scan.  The blackout
+    # handling below runs regardless of how many alerts were emitted.
+    for key, alert in new_items:
+        if not _should_emit(key):
+            continue
         await _push_alert(r, alert)
         added += 1
 
@@ -302,13 +344,13 @@ async def scan_once(r, fetcher=None, calendar=None) -> dict[str, Any]:
     return {"alerts_added": added, "blackout": blackout}
 
 
-async def sentinel_loop(r, fetcher=None, calendar=None, poll_sec: int = SENTINEL_POLL_SEC) -> None:
-    """Background loop: scan news and calendar every poll_sec seconds."""
+async def sentinel_loop(r, news_provider=None, calendar=None, poll_sec: int = SENTINEL_POLL_SEC) -> None:
+    """Background loop: scan cached news and the calendar every poll_sec seconds."""
     logger.info("News sentinel loop started (poll=%ds, blackout=±%dmin)", poll_sec, BLACKOUT_MIN)
 
     # Initial scan at startup
     try:
-        result = await scan_once(r, fetcher, calendar)
+        result = await scan_once(r, news_provider, calendar)
         logger.info("Sentinel startup scan: alerts_added=%d blackout=%s",
                     result["alerts_added"], result["blackout"]["active"])
     except Exception:
@@ -317,7 +359,7 @@ async def sentinel_loop(r, fetcher=None, calendar=None, poll_sec: int = SENTINEL
     while True:
         try:
             await asyncio.sleep(poll_sec)
-            result = await scan_once(r, fetcher, calendar)
+            result = await scan_once(r, news_provider, calendar)
             if result["alerts_added"] > 0:
                 logger.info("Sentinel scan: +%d alerts, blackout=%s",
                             result["alerts_added"], result["blackout"]["active"])

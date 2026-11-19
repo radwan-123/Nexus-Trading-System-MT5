@@ -91,6 +91,13 @@ async def _get_finbert() -> Any | None:
                 tokenizer="ProsusAI/finbert",
                 device=-1,
             )
+            # Windows/Proactor + torch threads have caused fatal GIL crashes
+            # in this service — pin torch to a single thread (T4 audit note).
+            try:
+                import torch
+                torch.set_num_threads(1)
+            except Exception:
+                pass
             log.info("finbert_loaded")
             return _finbert_pipeline
         except Exception as exc:

@@ -92,7 +92,11 @@ class BaseAgent(ABC):
             model = self.config.get("model_cloud", "deepseek-chat")
         else:
             model = None  # openai/gemini use the provider default
-        return make_llm(temperature=temp, max_tokens=tokens, model=model)
+        # Local CPU llama3.2:3b needs >60s for a 600-token prompt; the old
+        # 30s default killed every agent LLM call (audit: 500s at exactly
+        # 30.0s in ollama log → "[LLM unavailable]" fallback everywhere).
+        timeout = int(os.getenv("NEXUS_LLM_REQUEST_TIMEOUT_SEC", "600"))
+        return make_llm(temperature=temp, max_tokens=tokens, model=model, request_timeout=timeout)
 
     async def _invoke_with_budget(self, chain, input_dict: dict[str, Any]) -> Any:
         """Invoke a LangChain chain with daily budget enforcement.

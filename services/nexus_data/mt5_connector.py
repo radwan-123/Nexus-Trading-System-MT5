@@ -17,7 +17,7 @@ import concurrent.futures
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Awaitable
 
@@ -316,7 +316,7 @@ class MT5Connector:
                 "broker_symbol": resolved,
                 "timeframe": timeframe,
                 "count": count,
-            }, timeout_sec=20.0)
+            }, timeout_sec=max(20.0, min(240.0, count / 100.0)))
             return [
                 OHLCV(
                     symbol=logical,
@@ -355,6 +355,93 @@ class MT5Connector:
             )
             for r in rates
         ]
+
+    async def get_ohlcv_range(self, symbol: str, timeframe: str, date_from: datetime, date_to: datetime) -> list[OHLCV]:
+        """Fetch OHLCV bars for an explicit UTC window (incremental backfill).
+
+        Uses ``copy_rates_range`` in the isolated worker with a generous
+        timeout, because a multi-month window takes far longer than a
+        count-based pull and must not be retried as a fresh 20s subprocess.
+        """
+        self._ensure_connected()
+        logical = symbol.upper().replace("/", "")
+        resolved = self.resolve_symbol(logical)
+        if not ISOLATED_MT5:
+            raise ValueError("ohlcv_range requires the isolated MT5 worker")
+        data = await _mt5_worker({
+            "op": "ohlcv_range",
+            "login": self._login,
+            "password": self._password,
+            "server": self._server,
+            "path": self._path,
+            "symbol": logical,
+            "broker_symbol": resolved,
+            "timeframe": timeframe,
+            "date_from": date_from.astimezone(timezone.utc).isoformat(),
+            "date_to": date_to.astimezone(timezone.utc).isoformat(),
+        }, timeout_sec=240.0)
+        return [
+            OHLCV(
+                symbol=logical,
+                timeframe=timeframe,
+                open=float(r["open"]),
+                high=float(r["high"]),
+                low=float(r["low"]),
+                close=float(r["close"]),
+                volume=float(r["volume"]),
+                timestamp=datetime.fromisoformat(r["timestamp"]),
+            )
+            for r in data["bars"]
+        ]
+
+    async def get_execution_history(self, symbol: str, days: int = 7) -> dict[str, list]:
+        """Fetch broker order+deal history for reconciliation (execution journal)."""
+        self._ensure_connected()
+        logical = symbol.upper().replace("/", "")
+        resolved = self.resolve_symbol(logical)
+        if ISOLATED_MT5:
+            data = await _mt5_worker({
+                "op": "execution_history",
+                "login": self._login,
+                "password": self._password,
+                "server": self._server,
+                "path": self._path,
+                "symbol": logical,
+                "broker_symbol": resolved,
+                "days": days,
+            }, timeout_sec=60.0)
+            return {"orders": data["orders"], "deals": data["deals"]}
+        assert mt5 is not None
+        def _fetch():
+            date_to = datetime.now(timezone.utc)
+            date_from = date_to - timedelta(days=days)
+            orders = mt5.history_orders_get(logical, date_from, date_to) or []
+            deals = mt5.history_deals_get(logical, date_from, date_to) or []
+            return ([o._asdict() if hasattr(o, "_asdict") else dict(o) for o in orders],
+                    [d._asdict() if hasattr(d, "_asdict") else dict(d) for d in deals])
+        orders, deals = await _mt5(_fetch)
+        return {"orders": orders, "deals": deals}
+
+    async def get_symbol_spec(self, symbol: str) -> dict[str, Any]:
+        """Read the broker's REAL contract specification for a symbol.
+
+        Returns the full ``symbol_info`` payload from the isolated worker so
+        risk sizing uses OneRoyal's actual tick value / contract size / volume
+        constraints instead of generic assumptions.
+        """
+        self._ensure_connected()
+        logical = symbol.upper().replace("/", "")
+        resolved = self.resolve_symbol(logical)
+        data = await _mt5_worker({
+            "op": "symbol_spec",
+            "login": self._login,
+            "password": self._password,
+            "server": self._server,
+            "path": self._path,
+            "symbol": logical,
+            "broker_symbol": resolved,
+        }, timeout_sec=30.0)
+        return data["spec"]
 
     async def get_account_info(self) -> dict[str, Any]:
         self._ensure_connected()

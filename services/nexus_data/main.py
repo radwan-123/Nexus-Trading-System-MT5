@@ -24,6 +24,7 @@ from shared.nexus_trades import strategy_from_comment as _strategy_from_comment
 from shared.redis_client import RedisClient
 
 from .duckdb_store import DataStore
+from .backfill import BackfillRunner
 from .redis_cache import TickCache
 from .mt5_connector import MT5Connector
 from .ibkr_connector import IBKRConnector
@@ -77,6 +78,8 @@ tick_cache = TickCache(redis_client)
 mt5 = MT5Connector()
 ibkr = IBKRConnector()
 ccxt_conn = CCXTConnector()
+
+backfill = BackfillRunner(redis_client=redis_client, data_store=data_store, mt5_connector=mt5)
 
 _streaming_tasks: list[asyncio.Task] = []
 
@@ -446,6 +449,12 @@ async def lifespan(app: FastAPI):
     feed_task = asyncio.create_task(_start_broker_feeds())
     _streaming_tasks.append(feed_task)
     await log.ainfo("startup.trade_consumer_started")
+
+    # 4. Smart import — incremental OHLCV backfill resumes from the last
+    #    registry checkpoint (never re-downloads existing candles).
+    backfill_task = asyncio.create_task(backfill.auto_import_on_startup())
+    _streaming_tasks.append(backfill_task)
+
     await log.ainfo("startup.complete")
 
     yield
@@ -458,6 +467,12 @@ async def lifespan(app: FastAPI):
     if _streaming_tasks:
         await asyncio.gather(*_streaming_tasks, return_exceptions=True)
     _streaming_tasks.clear()
+
+    # Save the data-import registry so the next start resumes incrementally.
+    try:
+        await backfill.shutdown()
+    except Exception:
+        await log.aexception("shutdown.backfill_checkpoint_failed")
 
     await mt5.disconnect()
     await ibkr.disconnect()
@@ -474,6 +489,17 @@ app = FastAPI(
     title="Nexus Data Service",
     version="1.0.0",
     lifespan=lifespan,
+)
+
+from fastapi.middleware.cors import CORSMiddleware
+
+_DASHBOARD_ORIGIN = os.getenv("DASHBOARD_ORIGIN", "http://localhost:3100")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[_DASHBOARD_ORIGIN, "http://localhost:3100", "http://127.0.0.1:3100"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -609,6 +635,68 @@ async def get_order_flow(symbol: str, bars: int = Query(default=20, ge=5, le=100
 
 # ── OHLCV endpoint ───────────────────────────────────────────────────────────
 
+@app.get("/api/data/journal/{symbol}")
+async def execution_journal(symbol: str, days: int = Query(default=7, ge=1, le=90)) -> dict:
+    """Reconcile broker order/deal history into the execution journal (idempotent)."""
+    from .execution_journal import reconcile_history
+    symbol = symbol.upper().replace("/", "")
+    if DEFAULT_BROKER == "mt5" and not mt5.connected:
+        try:
+            await mt5.connect(
+                login=MT5_LOGIN, password=MT5_PASSWORD,
+                server=MT5_SERVER, path=MT5_PATH,
+            )
+        except Exception:
+            await log.aexception("journal.mt5_connect_failed")
+            raise HTTPException(503, "MT5 is not connected")
+    try:
+        raw = await mt5.get_execution_history(symbol, days=days)
+    except Exception:
+        await log.aexception("journal.fetch_failed", symbol=symbol)
+        raise HTTPException(502, f"could not read history for {symbol}")
+    journal = reconcile_history(raw["orders"], raw["deals"], symbols={symbol})
+    stored = {
+        "orders": await data_store.upsert_journal("execution_journal_orders", journal["orders"], "order_ticket"),
+        "deals": await data_store.upsert_journal("execution_journal_deals", journal["deals"], "deal_ticket"),
+        "slippage": await data_store.upsert_journal("execution_journal_slippage", journal["slippage"], "deal_ticket"),
+    }
+    return {"symbol": symbol, "days": days, "stored": stored, "journal": journal}
+
+
+@app.get("/api/data/symbol-spec/{symbol}")
+async def symbol_spec(symbol: str) -> dict:
+    """Live broker contract specification (refreshed from MT5, cached in Redis)."""
+    symbol = symbol.upper().replace("/", "")
+    cached = await redis_client.cache_get(f"nexus:symbol:spec:{symbol}", prefix=False)
+    if cached:
+        return cached
+    if DEFAULT_BROKER == "mt5" and not mt5.connected:
+        try:
+            await mt5.connect(
+                login=MT5_LOGIN, password=MT5_PASSWORD,
+                server=MT5_SERVER, path=MT5_PATH,
+            )
+        except Exception:
+            # Fall back to the last known real specs from config/broker_specs.json
+            import json as _json
+            from pathlib import Path as _Path
+            path = _Path(__file__).resolve().parents[2] / "config" / "broker_specs.json"
+            try:
+                saved = _json.loads(path.read_text(encoding="utf-8"))
+                return saved[symbol]
+            except Exception:
+                raise HTTPException(503, "MT5 not connected and no saved broker spec")
+    try:
+        spec = await mt5.get_symbol_spec(symbol)
+    except Exception:
+        await log.aexception("symbol_spec_failed", symbol=symbol)
+        raise HTTPException(502, f"could not read spec for {symbol}")
+    await redis_client.cache_set(
+        f"nexus:symbol:spec:{symbol}", spec, ttl_sec=3600, prefix=False,
+    )
+    return spec
+
+
 @app.get("/api/data/ohlcv/{symbol}/{timeframe}", response_model=list[OHLCV])
 async def get_ohlcv(
     symbol: str,
@@ -642,6 +730,78 @@ async def get_ohlcv(
         return _synthetic_ohlcv(symbol, timeframe, limit)
 
     raise HTTPException(404, f"No OHLCV data for {symbol}/{timeframe}")
+
+
+@app.get("/api/data/ohlcv-source/{symbol}/{timeframe}")
+async def get_ohlcv_with_source(
+    symbol: str,
+    timeframe: str,
+    limit: int = Query(default=500, ge=1, le=5000),
+) -> dict:
+    """Audit F-06: OHLCV with an explicit data-source tag.
+
+    The plain /api/data/ohlcv endpoint silently falls back
+    duckdb → mt5 → synthetic; this variant reports which source actually
+    answered so the dashboard never mixes heterogeneous data quietly.
+    """
+    symbol = symbol.upper().replace("/", "")
+    rows = await data_store.query_ohlcv(
+        symbol=symbol, timeframe=timeframe, start=None, end=None, limit=limit,
+    )
+    if rows:
+        return {"source": "duckdb", "synthetic": False, "count": len(rows), "data": rows}
+    if DEFAULT_BROKER == "mt5" and mt5.connected:
+        try:
+            bars = await mt5.get_ohlcv(symbol, timeframe, limit)
+            if bars:
+                return {"source": "mt5_live", "synthetic": False, "count": len(bars), "data": bars}
+        except Exception:
+            await log.aexception("ohlcv_source_mt5_failed", symbol=symbol, tf=timeframe)
+    if SYNTHETIC_FALLBACK:
+        await log.awarning("ohlcv_source_synthetic", symbol=symbol, tf=timeframe)
+        return {"source": "synthetic", "synthetic": True, "count": 0,
+                "data": _synthetic_ohlcv(symbol, timeframe, limit)}
+    return {"source": "none", "synthetic": False, "count": 0, "data": []}
+
+
+# ── Smart data import (incremental backfill) ────────────────────────────────
+
+class ImportRunRequest(BaseModel):
+    symbol: str = Field(default="XAUUSD")
+    timeframes: list[str] | None = None
+    start_date: str | None = None
+    max_bars: int | None = Field(default=None, ge=100, le=20000)
+
+
+@app.post("/api/data/import/run")
+async def import_run(req: ImportRunRequest) -> dict:
+    """Start an incremental historical-candle import from the last checkpoint."""
+    if DEFAULT_BROKER == "mt5" and not mt5.connected:
+        try:
+            await mt5.connect(
+                login=MT5_LOGIN, password=MT5_PASSWORD,
+                server=MT5_SERVER, path=MT5_PATH,
+            )
+        except Exception:
+            await log.aexception("import.mt5_connect_failed")
+            raise HTTPException(503, "MT5 is not connected — cannot import historical data")
+    return await backfill.start(
+        req.symbol,
+        timeframes=req.timeframes,
+        start_date=req.start_date,
+        max_bars=req.max_bars,
+    )
+
+
+@app.get("/api/data/import/progress/{symbol}")
+async def import_progress(symbol: str) -> dict:
+    """Current import progress + full registry (last update per timeframe)."""
+    return await backfill.progress(symbol)
+
+
+@app.get("/api/data/import/registry/{symbol}")
+async def import_registry(symbol: str) -> dict:
+    return await backfill.progress(symbol)
 
 
 # ── Subscribe endpoint ───────────────────────────────────────────────────────

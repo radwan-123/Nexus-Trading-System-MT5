@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from shared.constants import (
     HEARTBEAT_INTERVAL_SEC,
+    REDIS_KEY_PREFIX,
     RedisStream,
     STREAM_MAX_LEN,
 )
@@ -55,9 +56,15 @@ log = structlog.get_logger("nexus_news")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 NEWSAPI_KEY = os.getenv("NEWSAPI_KEY", "")
 GNEWS_KEY = os.getenv("GNEWS_KEY", "")
+NEWSDATA_KEY = os.getenv("NEWSDATA_KEY", "")
 USE_FINBERT = os.getenv("USE_FINBERT", "true").lower() == "true"
 NEWS_POLL_SEC = int(os.getenv("NEWS_POLL_SEC", "30"))
 CALENDAR_POLL_SEC = int(os.getenv("CALENDAR_POLL_SEC", "300"))
+
+# Redis TTLs for the gateway bridge (see _publish_cache).  The news TTL must
+# outlive the poll interval so a slow/failed poll never empties the dashboard.
+NEWS_CACHE_TTL_SEC = max(NEWS_POLL_SEC * 3, 1800)
+CALENDAR_CACHE_TTL_SEC = 86400
 
 DEFAULT_SYMBOLS = [
     "XAUUSD",
@@ -73,6 +80,16 @@ _sentiment: SocialSentiment | None = None
 _latest_news: list[NewsItem] = []
 _latest_calendar: list[CalendarEvent] = []
 _bg_tasks: list[asyncio.Task[None]] = []
+
+
+def _cached_news() -> list[NewsItem]:
+    """News already collected by the periodic poll — handed to the Sentinel.
+
+    The Sentinel must never trigger its own fetch: both consumers share one
+    ``NewsFetcher`` and ``fetch_all()`` owns de-duplication and API-quota
+    accounting.  This provider exposes only what the poll already fetched.
+    """
+    return list(_latest_news)
 
 # ── Request / response schemas ───────────────────────────────────────────────
 
@@ -105,7 +122,11 @@ async def lifespan(app: FastAPI):
     log.info("nexus_news_starting", port=8005)
 
     _redis = aioredis.from_url(REDIS_URL, decode_responses=True)
-    _fetcher = NewsFetcher(newsapi_key=NEWSAPI_KEY, gnews_key=GNEWS_KEY)
+    _fetcher = NewsFetcher(
+        newsapi_key=NEWSAPI_KEY,
+        gnews_key=GNEWS_KEY,
+        newsdata_key=NEWSDATA_KEY,
+    )
     _calendar = CalendarParser()
     _sentiment = SocialSentiment(use_finbert=USE_FINBERT)
 
@@ -117,7 +138,12 @@ async def lifespan(app: FastAPI):
     from .sentinel import sentinel_loop
     _sentinel_poll = int(os.getenv("SENTINEL_POLL_SEC", "60"))
     _bg_tasks.append(asyncio.create_task(
-        sentinel_loop(_redis, fetcher=_fetcher, calendar=_calendar, poll_sec=_sentinel_poll)
+        sentinel_loop(
+            _redis,
+            news_provider=_cached_news,
+            calendar=_calendar,
+            poll_sec=_sentinel_poll,
+        )
     ))
 
     log.info("nexus_news_started")
@@ -300,6 +326,26 @@ async def get_sentinel_status():
 
 # ── Background: news polling ────────────────────────────────────────────────
 
+async def _publish_cache(key: str, payload: list[Any], ttl_sec: int) -> None:
+    """Bridge the in-memory cache to Redis for the API gateway.
+
+    ``services/nexus_api/routers/news.py`` serves ``/api/news`` and
+    ``/api/news/calendar`` exclusively from ``RedisClient.cache_get(key)``
+    (full key ``nexus:<key>``).  Without this write the gateway always
+    answers ``[]`` and the dashboard falls back to its built-in demo data.
+    """
+    if not _redis or not payload:
+        return
+    try:
+        await _redis.set(
+            f"{REDIS_KEY_PREFIX}{key}",
+            json.dumps(payload, default=str),
+            ex=ttl_sec,
+        )
+    except Exception as exc:
+        log.error("news_cache_publish_error", key=key, error=str(exc))
+
+
 async def _news_poll_loop() -> None:
     global _latest_news  # noqa: PLW0603
     log.info("news_poll_started", interval_sec=NEWS_POLL_SEC)
@@ -313,6 +359,11 @@ async def _news_poll_loop() -> None:
                         items, key=lambda n: n.timestamp, reverse=True,
                     )
                     await _publish_high_impact_news(items)
+                    await _publish_cache(
+                        "news:latest",
+                        [n.model_dump(mode="json") for n in _latest_news],
+                        NEWS_CACHE_TTL_SEC,
+                    )
                     log.info("news_poll_ok", count=len(items))
         except asyncio.CancelledError:
             break
@@ -379,6 +430,11 @@ async def _calendar_poll_loop() -> None:
                 if events:
                     _latest_calendar = sorted(
                         events, key=lambda e: e.timestamp,
+                    )
+                    await _publish_cache(
+                        "news:calendar",
+                        [e.model_dump(mode="json") for e in _latest_calendar],
+                        CALENDAR_CACHE_TTL_SEC,
                     )
                     log.info("calendar_poll_ok", count=len(events))
         except asyncio.CancelledError:

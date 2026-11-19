@@ -386,11 +386,21 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
             logger.debug("cross_asset features failed for %s", symbol, exc_info=True)
 
     cache_key = f"{CACHE_FEATURE_PREFIX}{symbol}:{timeframe}"
+    last = df.iloc[-1]
     payload = {
         "symbol": symbol,
         "timeframe": timeframe,
         "features": features,
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        # F-02: raw bar carried alongside features so training records get a
+        # complete OHLCV row (SL/TP/ATR targets need open/high/low/volume).
+        "ohlcv": {
+            "open": float(last["open"]),
+            "high": float(last["high"]),
+            "low": float(last["low"]),
+            "close": float(last["close"]),
+            "volume": float(last["volume"]),
+        },
     }
     await r.set(cache_key, json.dumps(payload, default=str), ex=3600)
 
@@ -399,6 +409,7 @@ async def _process_ohlcv_message(r: aioredis.Redis, data: dict[str, str]) -> Non
         symbol=symbol,
         timeframe=timeframe,
         features={k: v for k, v in features.items() if isinstance(v, (int, float, str))},
+        ohlcv=payload["ohlcv"],
     )
     await r.xadd(
         RedisStream.FEATURE_STREAM,

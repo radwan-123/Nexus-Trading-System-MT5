@@ -1,8 +1,9 @@
 """
 Nexus News — multi-source news aggregation with rate limiting and deduplication.
 
-Integrates NewsAPI and GNews, maps headlines to affected currencies/assets,
-and provides a unified async interface consumed by the polling loop in main.py.
+Integrates NewsAPI, GNews and NewsData.io, maps headlines to affected
+currencies/assets, and provides a unified async interface consumed by the
+polling loop in main.py.
 """
 from __future__ import annotations
 
@@ -38,6 +39,24 @@ CURRENCY_KEYWORDS: dict[str, list[str]] = {
     "SPX": ["s&p", "spx", "sp500", "wall street"],
 }
 
+# ── NewsData.io title queries ────────────────────────────────────────────────
+# newsdata.io matches ``q`` against the whole article body (very noisy), while
+# ``qInTitle`` + category=business returns clean market headlines.  Maps the
+# phrase produced by ``_symbols_to_queries`` to its title-search equivalent.
+NEWS_TITLE_TERMS: dict[str, str] = {
+    "gold price": "gold",
+    "US dollar economy": "dollar",
+    "Euro eurozone economy": "euro",
+    "British pound economy": "pound",
+    "Japanese yen economy": "yen",
+    "Australian dollar economy": "Australian dollar",
+    "New Zealand dollar economy": "New Zealand dollar",
+    "Canadian dollar economy": "Canadian dollar",
+    "Swiss franc economy": "Swiss franc",
+    "bitcoin crypto": "bitcoin",
+    "ethereum crypto": "ethereum",
+}
+
 # ── Rate limiter ─────────────────────────────────────────────────────────────
 
 class _RateLimiter:
@@ -60,20 +79,24 @@ class _RateLimiter:
 # ── Fetcher ──────────────────────────────────────────────────────────────────
 
 class NewsFetcher:
-    """Aggregates headlines from NewsAPI and GNews with deduplication."""
+    """Aggregates headlines from NewsAPI, GNews and NewsData.io with dedup."""
 
     def __init__(
         self,
         newsapi_key: str = "",
         gnews_key: str = "",
+        newsdata_key: str = "",
         cache_ttl_sec: int = 120,
     ):
         self._newsapi_key = newsapi_key
         self._gnews_key = gnews_key
+        self._newsdata_key = newsdata_key
         self._cache_ttl = cache_ttl_sec
 
         self._newsapi_limiter = _RateLimiter(calls_per_minute=25)
         self._gnews_limiter = _RateLimiter(calls_per_minute=10)
+        # NewsData.io free plan: 30 requests / 15 min (= 2/min) + 200 credits/day
+        self._newsdata_limiter = _RateLimiter(calls_per_minute=2)
 
         self._seen_hashes: dict[str, float] = {}
         self._client: httpx.AsyncClient | None = None
@@ -198,6 +221,79 @@ class NewsFetcher:
         log.debug("gnews_fetched", query=query, count=len(items))
         return items
 
+    # ── NewsData.io ───────────────────────────────────────────────────────────
+
+    async def fetch_newsdata(self, query: str) -> list[NewsItem]:
+        """Fetch headlines from newsdata.io (free plan: 200 credits/day).
+
+        One call costs 1 credit and returns up to 10 articles, so the poll
+        interval in main.py must keep the daily call count under the quota.
+        """
+        if not self._newsdata_key:
+            log.warning("newsdata_key not configured — skipping NewsData")
+            return []
+
+        await self._newsdata_limiter.acquire()
+        client = await self._get_client()
+
+        params: dict[str, Any] = {
+            "language": "en",
+            "size": 10,
+            "apikey": self._newsdata_key,
+        }
+        title_term = NEWS_TITLE_TERMS.get(query)
+        if title_term:
+            params["qInTitle"] = title_term
+            params["category"] = "business"
+        else:
+            params["q"] = query
+
+        try:
+            resp = await client.get(
+                "https://newsdata.io/api/1/latest", params=params
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 429:
+                log.warning("newsdata_rate_limited", query=query)
+            else:
+                log.error("newsdata_error", status=status)
+            return []
+        except httpx.HTTPError as exc:
+            log.error("newsdata_http_error", error=str(exc))
+            return []
+
+        results = data.get("results") or []
+        if not isinstance(results, list):
+            return []
+
+        items: list[NewsItem] = []
+        for article in results:
+            headline = (article.get("title") or "").strip()
+            if not headline:
+                continue
+
+            published = article.get("pubDate", "")
+            ts = _parse_iso(published) if published else datetime.now(timezone.utc)
+            description = article.get("description") or ""
+
+            items.append(
+                NewsItem(
+                    headline=headline,
+                    source=article.get("source_id") or "NewsData",
+                    timestamp=ts,
+                    sentiment=_map_sentiment(article.get("sentiment")),
+                    affected_currencies=_map_currencies(
+                        f"{headline} {description}"
+                    ),
+                )
+            )
+
+        log.debug("newsdata_fetched", query=query, count=len(items))
+        return items
+
     # ── Aggregator ───────────────────────────────────────────────────────────
 
     async def fetch_all(self, symbols: list[str]) -> list[NewsItem]:
@@ -208,6 +304,7 @@ class NewsFetcher:
         for q in queries:
             tasks.append(asyncio.create_task(self.fetch_newsapi(q)))
             tasks.append(asyncio.create_task(self.fetch_gnews(q)))
+            tasks.append(asyncio.create_task(self.fetch_newsdata(q)))
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -258,6 +355,16 @@ def _map_currencies(text: str) -> list[str]:
         for ccy, keywords in CURRENCY_KEYWORDS.items()
         if any(kw in text_lower for kw in keywords)
     ]
+
+
+def _map_sentiment(raw: Any) -> str:
+    """Map newsdata.io sentiment (positive/negative) to the UI vocabulary."""
+    value = str(raw or "").lower().strip()
+    if value in {"positive", "bullish"}:
+        return "bullish"
+    if value in {"negative", "bearish"}:
+        return "bearish"
+    return "neutral"
 
 
 def _symbols_to_queries(symbols: list[str]) -> list[str]:

@@ -22,6 +22,11 @@ from .base_agent import BaseAgent
 logger = structlog.get_logger(__name__)
 
 NEWS_BLACKOUT_MINUTES = 5
+# MT5 real-calendar gate (mql5 EA export) — minutes around a HIGH-impact event
+# during which the debate must not trade. Env-tunable, no magic numbers.
+import os as _os
+LOCAL_EVENT_BLACKOUT_MINUTES = int(_os.getenv("NEXUS_ECONOMIC_BLACKOUT_MIN", "30"))
+LOCAL_EVENT_AHEAD_MINUTES = int(_os.getenv("NEXUS_ECONOMIC_AHEAD_MIN", "90"))
 
 
 class NewsSentinelAgent(BaseAgent):
@@ -77,7 +82,46 @@ class NewsSentinelAgent(BaseAgent):
                     except Exception:
                         pass
 
-        if blackout_active:
+        # ── MT5 real-calendar gate (P5.2) ──
+        # The mql5 EA exports OneRoyal's actual calendar; the local reader
+        # applies leakage-safe point-in-time rules. A HIGH-impact event inside
+        # the blackout window vetoes trading regardless of the remote feed.
+        local_event_gate = {
+            "active": False, "event": None, "minutes_to": None, "source": "mt5-calendar",
+        }
+        try:
+            from services.nexus_economic import build_features, load_events, next_upcoming
+            now_utc = datetime.now(timezone.utc)
+            local_events = load_events()
+            if local_events:
+                upcoming = next_upcoming(local_events, now_utc, LOCAL_EVENT_AHEAD_MINUTES)
+                upcoming = [
+                    e for e in upcoming
+                    if e.importance_rank >= 2  # MODERATE+
+                ]
+                if upcoming:
+                    nearest = min(upcoming, key=lambda e: e.time_utc)
+                    mins = (nearest.time_utc - now_utc).total_seconds() / 60.0
+                    local_event_gate = {
+                        "active": nearest.importance_rank >= 3 and mins <= LOCAL_EVENT_BLACKOUT_MINUTES,
+                        "event": nearest.event_name,
+                        "minutes_to": round(mins, 1),
+                        "source": "mt5-calendar",
+                    }
+                    if nearest.importance_rank >= 3:
+                        high_impact_events.append({
+                            "event": nearest.event_name,
+                            "timestamp": nearest.time_utc.isoformat(),
+                            "impact": "high",
+                            "source": "mt5-calendar",
+                        })
+        except Exception as exc:
+            state["errors"].append(f"A2: local economic gate failed: {exc}")
+
+        if local_event_gate["active"]:
+            blackout_active = True
+            recommendation = "AVOID"
+        elif blackout_active:
             recommendation = "AVOID"
         elif high_impact_events:
             recommendation = "CAUTION"
@@ -90,6 +134,7 @@ class NewsSentinelAgent(BaseAgent):
             f"Symbol: {symbol}\n"
             f"Recent news ({len(news_items)} items): {json.dumps(news_items[:5], default=str)}\n"
             f"Calendar events (next 24h): {json.dumps(calendar_events[:10], default=str)}\n"
+            f"MT5 calendar gate: {json.dumps(local_event_gate, default=str)}\n"
             f"Sentiment: {json.dumps(sentiment_data, default=str)}\n"
             f"FinBERT scores: {json.dumps(finbert_scores, default=str)}\n"
             f"Blackout active: {blackout_active}\n"

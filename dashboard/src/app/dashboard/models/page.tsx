@@ -66,6 +66,8 @@ const TABS = [
   { id: 'dl', label: 'DL', icon: Network, color: '#bf40ff', desc: 'Transformer Encoder' },
   { id: 'rl', label: 'RL', icon: Bot, color: '#39ff14', desc: 'PPO Agent' },
   { id: 'hmm', label: 'HMM', icon: GitBranch, color: '#ff9500', desc: 'Regime Detector' },
+  { id: 'lstm', label: 'LSTM', icon: Layers, color: '#ff3d81', desc: 'Sequence Attention' },
+  { id: 'sentiment', label: 'Sentiment', icon: Activity, color: '#ffcc00', desc: 'News / FinBERT' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -386,6 +388,155 @@ function HMMPanel() {
   );
 }
 
+interface LstmStatus {
+  symbol: string;
+  model_path: string;
+  fitted: boolean;
+  hparams: Record<string, number>;
+  train_metrics: Record<string, number>;
+  seq_len: number;
+  input_features: number;
+  latest_signal: { direction: string; probability: number; scored_at: string } | null;
+}
+
+interface SentimentStatus {
+  symbol: string;
+  configured: boolean;
+  reason: string;
+  latest_scores: Record<string, number> | null;
+}
+
+function LstmPanel() {
+  const [st, setSt] = useState<LstmStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/api/ml/ensemble/lstm`);
+      if (res.ok) { setSt(await res.json()); setErr(''); }
+      else setErr(`HTTP ${res.status}`);
+    } catch { setErr('unreachable'); }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 15000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  if (loading) return <div className="flex items-center justify-center py-12 text-text-muted text-xs"><RefreshCw className="h-4 w-4 animate-spin mr-2" />Loading LSTM status…</div>;
+  if (!st?.fitted) return (
+    <div className="flex items-center justify-center py-12 text-text-muted text-xs gap-2">
+      <AlertCircle className="h-4 w-4" /> LSTM model not fitted — train it via scripts/train_lstm.py
+    </div>
+  );
+
+  const sig = st.latest_signal;
+  const dirColor = sig?.direction === 'UP' ? '#39ff14' : '#ff2255';
+  const hp = st.hparams;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-[10px] font-mono text-text-muted bg-bg-card px-2 py-0.5 rounded border border-border-primary/20" dir="ltr">
+          {st.model_path}
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-neon-green">
+          <CheckCircle2 className="h-3 w-3" /> Fitted · {st.input_features} features · seq {st.seq_len}
+        </span>
+        <div className="flex-1" />
+        <button onClick={load} className="text-text-muted hover:text-text-secondary p-1">
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+        </button>
+      </div>
+      {err && <div className="text-[10px] text-neon-red">live refresh: {err} — showing last known state</div>}
+
+      {/* Live signal */}
+      <div className="rounded-lg border p-3" style={{ borderColor: `${dirColor}40`, backgroundColor: `${dirColor}0d` }}>
+        <div className="flex items-center gap-3">
+          {sig?.direction === 'UP' ? <TrendingUp className="h-5 w-5" style={{ color: dirColor }} /> : <TrendingDown className="h-5 w-5" style={{ color: dirColor }} />}
+          <div>
+            <p className="text-[9px] font-mono text-text-muted uppercase">Latest Live Signal (ensemble path)</p>
+            <p className="text-lg font-mono font-bold" style={{ color: dirColor }}>
+              {sig?.direction ?? 'NO DATA'}
+              {sig && <span className="text-xs ml-2">p_up={(sig.probability * 100).toFixed(1)}%</span>}
+            </p>
+          </div>
+          <span className="ml-auto text-[9px] text-text-muted font-mono">{sig?.scored_at ?? ''}</span>
+        </div>
+        {!sig && <p className="text-[10px] text-text-muted mt-1">Waiting for ≥{st.seq_len} bars of live feature history to build a sequence…</p>}
+      </div>
+
+      {/* Training metrics */}
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+        <MetricCard label="Val Acc" value={st.train_metrics.val_accuracy ?? 0} format="pct" positive={(st.train_metrics.val_accuracy ?? 0) > 0.5} color="#ff3d81" />
+        <MetricCard label="Val Loss" value={st.train_metrics.val_loss ?? 0} format="ratio" color="#ff3d81" />
+        <MetricCard label="Best Loss" value={st.train_metrics.best_val_loss ?? 0} format="ratio" color="#ff3d81" />
+        <MetricCard label="Seq Len" value={st.seq_len} color="#ff3d81" />
+        <MetricCard label="Epochs" value={hp.epochs ?? 0} color="#ff3d81" />
+      </div>
+
+      {/* Architecture hparams */}
+      <div className="rounded-lg border border-border-primary/20 bg-bg-primary p-2.5">
+        <div className="flex items-center gap-2 mb-1.5">
+          <Layers className="h-3 w-3" style={{ color: '#ff3d81' }} />
+          <span className="text-[10px] font-mono font-semibold text-text-secondary">Architecture (LSTM + Multi-head Attention)</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-[10px] font-mono">
+          <div className="flex justify-between"><span className="text-text-muted">Hidden</span><span style={{ color: '#ff3d81' }}>{hp.hidden_size}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Layers</span><span className="text-text-primary">{hp.num_layers}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Attention Heads</span><span className="text-text-primary">{hp.num_heads}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Dropout</span><span className="text-text-primary">{hp.dropout}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">LR</span><span className="text-text-primary">{hp.lr}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Batch</span><span className="text-text-primary">{hp.batch_size}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Patience</span><span className="text-text-primary">{hp.patience}</span></div>
+          <div className="flex justify-between"><span className="text-text-muted">Features In</span><span style={{ color: '#ff3d81' }}>{st.input_features}</span></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SentimentPanel() {
+  const [st, setSt] = useState<SentimentStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`${API}/api/ml/ensemble/sentiment`);
+        if (res.ok) setSt(await res.json());
+      } catch {/* silent */}
+      setLoading(false);
+    })();
+  }, []);
+
+  if (loading) return <div className="flex items-center justify-center py-12 text-text-muted text-xs"><RefreshCw className="h-4 w-4 animate-spin mr-2" />Loading…</div>;
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-neon-gold/30 bg-neon-gold/5 p-4 flex items-start gap-3">
+        <AlertCircle className="h-5 w-5 text-neon-gold mt-0.5 shrink-0" />
+        <div>
+          <p className="text-sm font-bold text-neon-gold">Not Configured — Disabled</p>
+          <p className="text-xs text-text-muted mt-1" dir="auto">{st?.reason ?? 'Sentiment model not linked yet.'}</p>
+          <p className="text-[10px] text-text-muted mt-2 font-mono">symbol: {st?.symbol ?? 'XAUUSD'} · ensemble weight: sentiment = 0.10 (inactive while unconfigured)</p>
+        </div>
+      </div>
+      <div className="rounded-lg border border-border-primary/20 bg-bg-primary p-3">
+        <span className="text-[10px] font-mono text-text-muted uppercase block mb-2">Planned wiring (P10+)</span>
+        <ul className="text-[11px] text-text-muted space-y-1 list-disc list-inside">
+          <li>FinBERT headline scorer → <span className="font-mono" dir="ltr">models_store/XAUUSD/sentiment/</span></li>
+          <li>Headline feed from nexus-news calendar + economic headlines</li>
+          <li>Vote joins the weighted ensemble once the model file exists</li>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 export default function ModelsPage() {
   const [activeTab, setActiveTab] = useState<TabId>('ml');
   const [traders, setTraders] = useState<AllTraders | null>(null);
@@ -463,6 +614,10 @@ export default function ModelsPage() {
       {/* Tab content */}
       {activeTab === 'hmm' ? (
         <HMMPanel />
+      ) : activeTab === 'lstm' ? (
+        <LstmPanel />
+      ) : activeTab === 'sentiment' ? (
+        <SentimentPanel />
       ) : (
         <ModelPanel
           perf={traders?.[activeTab as 'ml' | 'dl' | 'rl']?.performance ?? null}

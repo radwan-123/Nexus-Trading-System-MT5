@@ -1,0 +1,35 @@
+{
+  "_comment": "مواصفات العقد الحقيقية المقروءة من OneRoyal-Demo عبر mt5.symbol_info (worker معزول) في 2026-11-16 — مصدر: T1.1. تُحدَّث آليًا عند تشغيل nexus-data.",
+  "read_at": "2026-11-16T13:15:19Z",
+  "account_server": "OneRoyal-Demo",
+  "XAUUSD": {
+    "point": 0.01,
+    "digits": 2,
+    "trade_contract_size": 100.0,
+    "trade_tick_value": 1.0,
+    "trade_tick_size": 0.01,
+    "volume_min": 0.01,
+    "volume_max": 35.0,
+    "volume_step": 0.01,
+    "trade_stops_level": 0,
+    "trade_freeze_level": 0,
+    "spread_points": 7,
+    "currency_profit": "USD",
+    "trade_mode": 4
+  },
+  "BTCUSD": {
+    "point": 0.01,
+    "digits": 2,
+    "trade_contract_size": 1.0,
+    "trade_tick_value": 0.01,
+    "trade_tick_size": 0.01,
+    "volume_min": 0.01,
+    "volume_max": 10.0,
+    "volume_step": 0.01,
+    "trade_stops_level": 0,
+    "trade_freeze_level": 0,
+    "spread_points": 2013,
+    "currency_profit": "USD",
+    "trade_mode": 4
+  }
+}
