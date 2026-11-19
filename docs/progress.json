@@ -418,7 +418,7 @@
    "id": "P14",
    "title": "إتمام طبقة البيانات والتدريب — الخطة الرئيسية docs/PLAN_MASTER.md (T0→T10)",
    "objective": "تنفيذ PLAN_MASTER بدقة: حماية → dedup → استيراد بيانات الوسيط (3 سنوات) → عقد البيانات → Dataset دائم → walk-forward موحد → تدريب صادق → Capabilities → بوابة قبول → shadow.",
-   "progress": 80,
+   "progress": 88,
    "tasks": [
     {
      "id": "T14.0",
@@ -546,7 +546,7 @@
     },
     {
      "id": "T14.7",
-     "status": "NOT_STARTED",
+     "status": "COMPLETED",
      "title": "T9 Capabilities + واجهة نظيفة + NEXUS_DATA_URL موحد",
      "details": [
       "defined≠loaded≠used_live",
@@ -554,7 +554,7 @@
       "حذف المهجور",
       "عقد trades كامل"
      ],
-     "evidence": "",
+     "evidence": "T9: /api/capabilities (defined≠loaded≠used_live بدليل ملفات/metadata) + صفحة /dashboard/capabilities في القائمة؛ NEXUS_DATA_URL مركزي shared/service_urls.py + فحص startup fail-fast في nexus-api/features (ق19.6)؛ ohlcv-source هو المصدر الوحيد (F-06)؛ زر LogOut أُزيل + زر Mod أُزيل (executor بلا تعديل SL/TP)؛ حذف المهجور ModeSelector/NeonGauge/PulseIndicator/NeonBadge؛ عقد trades الكامل {trades,total,page,page_size} في الاختبار؛ tsc نظيف؛ 286 passed",
      "tests": [
       "ق21 endpoints 200"
      ]

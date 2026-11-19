@@ -34,7 +34,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/backtest", tags=["Backtest"])
 
-_DATA_URL  = os.getenv("NEXUS_DATA_URL", "http://localhost:8001")
+from shared.service_urls import data_service_url as _dsvc
+_DATA_URL = _dsvc()
 _REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 _CACHE_KEY = "nexus:backtest:last_result"
 _CACHE_TTL = 3600

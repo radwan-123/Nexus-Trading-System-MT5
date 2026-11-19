@@ -34,7 +34,8 @@ class TestTradesRouter:
         resp = await api_client.get("/api/trades")
         assert resp.status_code == 200
         body = resp.json()
-        assert {"trades", "total"} <= body.keys()
+        # T9 (ق19.7 حرفياً): العقد الكامل {"trades","total","page","page_size"}
+        assert {"trades", "total", "page", "page_size"} <= body.keys()
 
 
 class TestPerformanceRouter:

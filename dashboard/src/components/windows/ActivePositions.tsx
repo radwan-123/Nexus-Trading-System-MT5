@@ -318,13 +318,7 @@ export default function ActivePositions() {
                         >
                           {closingId === pos.id ? '…' : 'Close'}
                         </button>
-                        <button
-                          type="button"
-                          className="rounded bg-neon-purple/15 px-1.5 py-0.5 text-[9px] font-bold text-neon-purple hover:bg-neon-purple/25 transition-colors"
-                          onClick={(e) => { e.stopPropagation(); }}
-                        >
-                          Mod
-                        </button>
+                        {/* T9: زر Mod أُزيل — executor لا يوفر تعديل SL/TP بعد */}
                       </div>
                     </td>
                   </tr>

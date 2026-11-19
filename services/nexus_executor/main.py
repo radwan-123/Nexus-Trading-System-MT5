@@ -77,7 +77,8 @@ async def _fetch_last_price(symbol: str, side: str) -> float:
     """Best-effort last price when a position vanishes without a fill quote."""
     import httpx
 
-    data_url = os.getenv("NEXUS_DATA_URL", "http://localhost:8001")
+    from shared.service_urls import data_service_url
+    data_url = data_service_url()
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(

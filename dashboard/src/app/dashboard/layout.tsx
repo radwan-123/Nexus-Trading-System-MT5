@@ -7,12 +7,12 @@ import {
   Zap,
   Activity,
   Shield,
-  LogOut,
   Bell,
   LayoutDashboard,
   History,
   BrainCircuit,
   Settings,
+  ListChecks,
   Wallet,
   ChevronDown,
   AlertTriangle,
@@ -90,6 +90,7 @@ const NAV_ITEMS = [
   { href: '/dashboard/data-import',            label: 'Data Import', icon: Database2 },
   { href: '/dashboard/roadmap',                label: 'Roadmap',    icon: RoadmapIcon },
   { href: '/dashboard/settings',               label: 'Settings',   icon: Settings },
+  { href: '/dashboard/capabilities',           label: 'Capabilities', icon: ListChecks },
 ];
 
 function LiveConfirmModal({
@@ -359,9 +360,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="h-4 w-px bg-border-primary" />
 
           <NotificationBell />
-          <button className="p-1.5 rounded text-text-muted hover:text-neon-red hover:bg-bg-card transition-colors">
-            <LogOut className="h-3.5 w-3.5" />
-          </button>
+          {/* T9: زر LogOut أُزيل — لا جلسات محلية (قرار: إخفاء) */}
         </div>
       </header>
 

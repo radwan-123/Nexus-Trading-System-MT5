@@ -20,7 +20,8 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/trades", tags=["trades"])
 
 import os
-_DATA_URL = os.getenv("NEXUS_DATA_URL", "http://localhost:8001")
+from shared.service_urls import data_service_url as _dsvc
+_DATA_URL = _dsvc()
 
 
 async def _proxy_trades(params: dict[str, Any]) -> dict[str, Any]:

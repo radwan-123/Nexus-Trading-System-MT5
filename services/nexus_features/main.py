@@ -92,6 +92,9 @@ _institutional_task: asyncio.Task | None = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # ق19.6: فحص startup مبكر — إعداد NEXUS_DATA_URL مركزي أو فشل فوري.
+    from shared.service_urls import data_service_url
+    data_service_url(required=True)
     global redis_pool, _consumer_task, _heartbeat_task, _cross_asset_task, _correlation_task
     redis_pool = aioredis.from_url(REDIS_URL, decode_responses=True)
     await _ensure_consumer_group(redis_pool)
@@ -303,7 +306,8 @@ async def _ohlcv_consumer(r: aioredis.Redis) -> None:
 async def _fetch_ohlcv_from_api(symbol: str, timeframe: str, count: int = 300) -> list[dict] | None:
     """Fallback: fetch OHLCV directly from nexus-data REST API."""
     import httpx
-    data_url = os.getenv("NEXUS_DATA_URL", f"http://127.0.0.1:{SERVICE_PORTS['nexus-data']}")
+    from shared.service_urls import data_service_url
+    data_url = data_service_url()
     url = f"{data_url}/api/data/ohlcv/{symbol}/{timeframe}?limit={count}"
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:

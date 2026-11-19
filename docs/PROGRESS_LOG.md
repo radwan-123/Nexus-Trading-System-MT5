@@ -178,3 +178,12 @@
 - قابلية الإعادة: تشغيلان ML بفرق **0.000** (بذرة 42) ✓ (<0.02).
 - RL نظيف: PPO تدرب على 69,237 صف حقيقي (بدلاً من 268 صف قديم).
 - HMM: أعيد تدريبه على 100k شمعة حقيقية من DuckDB — hmm_metadata.json (is_synthetic=False) + بوابة live ترفض synthetic إلا بإعداد صريح.
+
+## 2026-11-19 — P14/T14.7 (T9) مكتملة — Capabilities + واجهة نظيفة
+- GET /api/capabilities: كل قدرة → endpoint/الحالة الثلاثية (defined≠loaded≠used_live بمبادئ ملفات وmetadata وليس ادعاء) + صفحة /dashboard/capabilities في شريط القائمة.
+- NEXUS_DATA_URL من مصدر واحد shared/service_urls.py — استُبدلت 8 قراءات متفرقة + فحص startup fail-fast (ق19.6) في nexus-api وnexus-features.
+- ohlcv-source (F-06) يبقى المصدر الوحيد للتعريف بالواجهة.
+- زر LogOut أُزيل (لا جلسات محلية) · زر Mod أُزيل (executor لا يوفر تعديل SL/TP — البديل إزالة).
+- حذف المهجور: ModeSelector.tsx + NeonGauge.tsx + PulseIndicator.tsx + NeonBadge.tsx (+ تنظيف index exports).
+- عقد trades الكامل: {"trades","total","page","page_size"} في اختبار ق19.7.
+- tsc --noEmit نظيف + 286 passed.

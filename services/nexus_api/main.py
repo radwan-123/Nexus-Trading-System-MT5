@@ -76,6 +76,9 @@ async def _start_ws_broadcasters() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # ق19.6: فحص startup مبكر — إعداد NEXUS_DATA_URL مركزي أو فشل فوري.
+    from shared.service_urls import data_service_url
+    data_service_url(required=True)
     app.state.ws_manager = ws_manager
     app.state.duckdb_available = False
     await redis.connect()
@@ -156,6 +159,8 @@ app.include_router(ml.router)
 app.include_router(regime.router)
 app.include_router(intelligence.router)
 app.include_router(notifications.router)
+from .routers import capabilities as _capabilities_router  # T9
+app.include_router(_capabilities_router.router)
 app.include_router(backtest.router)
 
 # ── WebSocket routers ────────────────────────────────────────────────────────

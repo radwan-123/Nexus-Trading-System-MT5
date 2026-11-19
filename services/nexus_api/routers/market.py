@@ -12,7 +12,8 @@ import httpx
 from ..http_client import new_client
 from fastapi import APIRouter, HTTPException, Query
 
-DATA_SERVICE_URL = os.getenv("NEXUS_DATA_URL", "http://localhost:9001").rstrip("/")
+from shared.service_urls import data_service_url as _dsvc
+DATA_SERVICE_URL = _dsvc()
 STREAM_SYMBOLS = [
     s.strip().upper()
     for s in os.getenv("STREAM_SYMBOLS", "XAUUSD").split(",")

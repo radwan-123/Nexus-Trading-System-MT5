@@ -15,7 +15,8 @@ from fastapi import APIRouter, Query
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api/performance", tags=["performance"])
 
-_DATA_URL = os.getenv("NEXUS_DATA_URL", "http://localhost:8001")
+from shared.service_urls import data_service_url as _dsvc
+_DATA_URL = _dsvc()
 
 _EMPTY_PERF = {
     "total_pnl": 0.0, "win_rate": 0.0, "profit_factor": 0.0,
