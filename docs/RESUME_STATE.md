@@ -1,55 +1,42 @@
 # RESUME_STATE — نقطة الاستئناف
-آخر تحديث: 2026-11-19 (الخطة الرئيسية المعتمدة)
+آخر تحديث: 2026-11-19 (P14 مكتملة T0→T10)
 
 ## الحالة الحالية
-- **المشروع متوقف (PAUSED_BY_USER) — كل الخدمات متوقفة. MT5/Redis/Ollama يعملون بلا ضرر.**
-- **الخطة الرسمية: docs/PLAN_MASTER.md (T0→T10) — اقرأها أولاً ثم نفّذ بالترتيب الحرفي.**
-- المرجعية: تقرير التدقيق الخارجي + ردنا docs/REPLY_TO_AUDIT.md + فحص القواعد database_model_data_audit.txt/.json + بيانات الوسيط docs/REAL_DATA_AUDIT.md
-- التقرير الجنائي الخارجي: تمت قراءته كاملاً + رد رسمي بندياً: `docs/REPLY_TO_AUDIT.md`
-- التقرير الجنائي الداخلي (فحصنا للقواعد): `database_model_data_audit.txt` + `.json` (سكربت `scripts/audit_readonly_v2.py` — قراءة فقط)
+- **P14 (PLAN_MASTER T0→T10) مكتملة بالكامل — كل المراحل منفذة بأدلة (docs/ACCEPTANCE_Q21.md).**
+- **الحالة التشغيلية: shadow-only — لا نموذج معتمد للتداول بعد.** دورة Shadow الصادقة (14,838 صف test خارج العينة): ML 0.5053 / DL 0.5115 مقابل baseline 0.5115 → **لا نموذج اجتاز** → البقاء shadow حتى حافة حقيقية (I-006).
+- الخدمات متوقفة (وضع الإيقاف كالعادة). MT5/Redis(WSL docker)/Ollama تعمل بلا ضرر.
+- التصنيف الجديد بعد P14: **E (طبقة البيانات مغلقة) — الأداء بلا حافة بعد** (صادق).
 
-## أهم اكتشافات الفحص الشامل (2026-11-19)
-1. **مكررات الإنتاجية: 41,127/115,471 شمعة (35.6%!)** — فهرس uq_ohlcv_bar غير منشأ فعلياً → **T14.1 أولوية قصوى، لا تدريب على القاعدة قبل التنظيف**
-2. **rl_ppo.pkl بنافذة صغيرة (268 عينة)** من المجدول القديم — إعادة تدريب RL نظيفة مطلوبة في T14.6 (سكربت التدريب النظيف الحالي يغطي ml+dl فقط)
-3. **آلية shadow موجودة أصلاً**: Redis مفاتيح shadow_trades:pending(3)/resolved(12) — تُستخدم للمرحلة الرابعة
-4. **الربط الحي مثبت**: 4 صفقات strategy=automl صافي +$2,048.07 (المكسب: +666.52/+497.80/−13.30/+897.05)
-5. سجل التدريب النظيف: 162 labels مستقبلية حقيقية (Redis) · الأوزان 7/7 قابلة للتحميل
-6. قاعدتنا 22MB (ليست 6.5GB — تلك القديمة Z)
-7. التصنيف: **D** — الفجوات نحو E: dedup + Dataset منظم + تقييم خارج العينة
-
-## خطوات الاستئناف — PLAN_MASTER حرفياً (لا ترتيب غيره)
-1. **T0** حماية: branch + نسخ DB/Redis + خط أساس رقمي
-2. **T1** dedup (41,127 مكرر → فهرس فعلي)
-3. **T2** استيراد بيانات الوسيط: M15(3 سنوات) → H1 → M5(17 شهر) → تِكات سبريد
-4. **T3** عقد البيانات (bar_id + تحقق صارم + حارس سباق)
-5. **T4** عقد Labels (اختبار مؤتمت ق19.7)
-6. **T5** sample_weight بدل تكرار outcomes
-7. **T6** Dataset دائم (جدول training_dataset بـdataset_id+hash+split محفوظ)
-8. **T7** Walk-forward موحد (timestamps حقيقية + مسار واحد)
-9. **T8** تدريب صادق شامل (ML+DL+RL نظيف + baseline + metadata)
-10. **T9** Capabilities + واجهة نظيفة
-11. **T10** بوابة قبول ق21 + shadow mode (آلية shadow_trades الموجودة) → P10
-
-## حقائق القاعدة القديمة (مفحوصة قراءة فقط — المصدر T14.8)
-- المسار: `D:/Nexus-Trading-System-MT5_Z/data/nexus.duckdb` (6.26GB)
-- مطابقة 100% مع الحاضر (20 يوم، 0.000%) · M1 كثافة 99.9% · 49.8M تِك · M15/M5 ناقصة 50% (مرفوضة — نجمّع من M1)
-- Dukascopy: `data/dukascopy/xauusd-h1-bid-2022-01-03-2024-01-14.csv` (17,646 شمعة H1)
+## ما أُنجز في هذه الجلسة (branch audit/remediation-baseline)
+1. **T0**: branch + نسخ أمنية data/backups/pre_T14 (DB+SHA256+Redis 59MB) + خط أساس docs/BASELINE_PRE_T14.json
+2. **T1**: dedup (−41,127/−40,976) + فهرس فريد uq_ohlcv_bar (يرفض المكرر فعلياً)
+3. **T2**: استيراد بيانات الوسيط كاملة من Downloads (928,641 صف XAUUSD كل الفريمات) + تِكات أسبوع (1.99M، سبريد حقيقي median 24 نقطة) — docs/IMPORT_BROKER_T2.json — إزاحة تصحيحية −3h لصفوف البث الحي (اصطلاح موحد)
+4. **T3**: عقد البيانات shared/bar_contract.py (bar_id + تحقق صارم + حارس سباق + SET NX EX 30d)
+5. **T4**: عقد Labels shared/label_contract.py (ق19.7 + حد أدنى 500/اتجاه + توزيع يومي)
+6. **T5**: sample_weight (1/2/5) بدل التكرار + trade_id idempotency
+7. **T6**: جدول training_dataset دائم (M5=98,911/M15=33,000/H1=8,253 — split 70/15/15 محفوظ + hash حتمي)
+8. **T7**: Walk-forward موحد (timestamps حقيقية + بذرة 42 + قراءة dataset الموحد أولياً)
+9. **T8**: تدريب صادق شامل ML+DL+RL (train/val/test منفصلة + baseline + metadata + إعادة بفرق 0.000) + HMM حقيقي 100k شمعة + بوابة منع synthetic
+10. **T9**: /api/capabilities (defined≠loaded≠used_live) + صفحة Capabilities + NEXUS_DATA_URL مركزي fail-fast + حذف المهجور + عقد trades الكامل
+11. **T10**: قائمة ق21 موقعة (docs/ACCEPTANCE_Q21.md) + وضع SHADOW رسمي + بوابة executor shadow-only + دورة shadow كاملة + kill switch فعلي
 
 ## قواعد الاستئناف (لأي وكيل)
-1. اقرأ `docs/RESUME_STATE.md` ثم `docs/progress.json` ثم `docs/REPLY_TO_AUDIT.md` ثم `database_model_data_audit.txt`.
-2. تحقق أن آخر إنجاز موثق لا يزال يعمل قبل البناء عليه.
-3. لا تعِد مهمة COMPLETED إلا بدليل فشل تقني.
-4. **لا تدرّب على قاعدة إنتاجية قبل T14.1 (dedup) — مكررات 35.6%.**
-5. **لا تُعرض أي رقم أداء كمقياس اعتماد قبل T14.6 — كل الأرقام الحالية on-sample.**
-6. بعد كل مهمة: حدّث progress.json + PROGRESS_LOG + هذا الملف.
-7. **الردود للمستخدم بالعربية دائماً.** لا تداول حقيقي قبل قبول Shadow mode.
+1. اقرأ docs/ACCEPTANCE_Q21.md ثم docs/progress.json ثم هذا الملف.
+2. **لا تفعيل أي نموذج للتداول** حتى دورة shadow حية تتفوق على baseline (majority).
+3. وضع shadow جاهز: session:state mode=shadow → المنفذ يسجل shadow_trades فقط.
+4. القاعدة الآن: 1,032,947 صف (كل الفريمات XAUUSD+BTCUSD) — مصدر رسمي من الوسيط.
+5. بيانات Downloads للقراءة فقط · القاعدة القديمة Z للقراءة فقط.
+6. الردود بالعربية دائماً · لا تداول حقيقي قبل P10 بقرار المستخدم.
+
+## خطوات ما بعد P14 (مقترحة)
+- **P10 مراجعة**: عرض نتائج T8 الصادقة على المستخدم (لا حافة) → قرار: إما تدريب أفضل (ميزات/آفاق مختلفة triple-barrier 5/15/60 بدل 1-bar) أو مراقبة shadow حية أطول.
+- عينة تِكات أوسع (9 أشهر متاحة) → ميزة spread حقيقي في T6.
+- كشف spark: BDucsacopy مؤجل.
 
 ## أوامر وتشغيل
-- **لا مدير يعمل** — الخدمات تعمل يدوياً. إطلاق خدمة:
-  `set -a; eval "$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env)" 2>/dev/null; set +a; export NEXUS_SERVICE_NAME=<svc> NEXUS_SERVICE_PORT=<port>; nohup .venv/Scripts/python.exe -m uvicorn services.<svc>.main:app --host 0.0.0.0 --port <port> > logs/<svc>.log 2>&1 &`
-- المنافذ: API 9000 · data 9001 · features 9002 · ml 9003 · agents 9004 · news 9005 · risk 9006 · executor 9007 · monitor 9008 · dashboard 3100 · Redis 6379 (WSL) · Ollama 11434
-- nexus-data/nexus-ml بطيئان في الإقلاع (~60-90ث) — لا تقتل العملية أثناء الانتظار
-- نسخة التدريب: `NEXUS_TRAIN_DB=data/train_copy.duckdb` (قرار D-010)
-- سجل التدريب القديم المسموم مؤرشف: `data/train_history_backup_pre_clean_20261118.jsonl` — **لا تخلطه أبداً**
+- إطلاق خدمة: `set -a; eval "$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env)" 2>/dev/null; set +a; export NEXUS_SERVICE_NAME=<svc> NEXUS_SERVICE_PORT=<port>; nohup .venv/Scripts/python.exe -m uvicorn services.<svc>.main:app --host 0.0.0.0 --port <port> > logs/<svc>.log 2>&1 &`
+- المنافذ: API 9000 · data 9001 · features 9002 · ml 9003 · agents 9004 · news 9005 · risk 9006 · executor 9007 · monitor 9008 · dashboard 3100 · Redis 6379 (docker WSL) · Ollama 11434
 - اختبار MT5: `mt5.initialize(path=MT5_PATH, login=..., password=..., server='OneRoyal-Demo')` → الرمز `XAUUSDs` (alias في .env)
-- عقد PUT لخطر الإعدادات يتطلب `{"rules":{...}}` متداخلاً
+- dataset: `.venv/Scripts/python.exe scripts/build_training_dataset.py --timeframe M5 [--rebuild]`
+- تدريب صادق: `.venv/Scripts/python.exe scripts/train_traders_clean.py --timeframe M5 --dataset-id ds_34e6e9459d66ba296b5e5199`
+- دورة shadow: `.venv/Scripts/python.exe scripts/shadow_evaluate.py ds_34e6e9459d66ba296b5e5199`
