@@ -59,6 +59,31 @@ const SUB_TABS = [
 
 type SubTabId = (typeof SUB_TABS)[number]['id'];
 
+function HonestStatusBanner() {
+  const [mode, setMode] = React.useState<string>('');
+  React.useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000'}/api/system/mode`)
+      .then((r) => r.json())
+      .then((d) => setMode(d?.mode ?? 'paper'))
+      .catch(() => setMode('unknown'));
+  }, []);
+  if (mode === 'live') return null;
+  const label = mode === 'shadow'
+    ? 'SHADOW — الصفقات تُسجَّل فقط ولا تُنفَّذ'
+    : 'PAPER/SHADOW-ONLY — لا نموذج معتمد للتداول (حكم قبول P14 الصادق)';
+  return (
+    <div className="px-3 py-1 bg-neon-gold/10 border-b border-neon-gold/30 flex items-center gap-2 shrink-0">
+      <span className="h-1.5 w-1.5 rounded-full bg-neon-gold animate-pulse shrink-0" />
+      <span className="text-[10px] font-mono font-bold text-neon-gold tracking-wide" dir="auto">
+        {label}
+      </span>
+      <span className="text-[10px] font-mono text-text-muted" dir="auto">
+        · التفعيل يتطلب: تجاوز baseline + PF&gt;1.15 خارج العينة + دورة shadow حية ناجحة
+      </span>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<SubTabId>('overview');
 
@@ -95,6 +120,9 @@ export default function DashboardPage() {
           <KillSwitch compact />
         </div>
       </div>
+
+      {/* P15/T15.1: شارة الحالة الصادقة — دائمة حتى وجود نموذج معتمد */}
+      <HonestStatusBanner />
 
       {/* Content — Keep all tabs mounted (display:none) so switching is instant */}
       <div className="flex-1 min-h-0 overflow-auto relative">

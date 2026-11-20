@@ -400,8 +400,13 @@ async def _ohlcv_publisher() -> None:
                         tf=tf,
                         failures=consecutive_failures,
                     )
-                    if consecutive_failures >= 3 and mt5.connected:
-                        await log.awarning("ohlcv.reconnecting_mt5")
+                    # T15.8: إعادة الاتصال عند الفشل المتكرر — كانت تشترط mt5.connected
+                    # (شرط مستحيل عندما يكون الاتصال مقطوعاً أصلاً — بقي MT5 ميتاً للأبد)
+                    if consecutive_failures >= 3:
+                        await log.awarning(
+                            "ohlcv.reconnecting_mt5", connected=mt5.connected,
+                            failures=consecutive_failures,
+                        )
                         try:
                             await mt5.disconnect()
                             await asyncio.sleep(2)

@@ -1,7 +1,7 @@
 {
-  "status": "stopped",
-  "manager_pid": 7932,
-  "updated_at": "2026-11-18 15:36:50",
+  "status": "running",
+  "manager_pid": 12240,
+  "updated_at": "2026-11-21 00:20:41",
   "trading_mode": "paper",
   "services": {
     "nexus-data": true,
@@ -14,5 +14,19 @@
     "nexus-executor": true,
     "nexus-monitor": true
   },
-  "dashboard": false
+  "dashboard": true,
+  "runner_pid": 7144,
+  "dashboard_pid": 3876,
+  "urls": {
+    "dashboard": "http://127.0.0.1:3100/",
+    "nexus-data": "http://127.0.0.1:9001/health",
+    "nexus-features": "http://127.0.0.1:9002/health",
+    "nexus-api": "http://127.0.0.1:9000/health",
+    "nexus-ml": "http://127.0.0.1:9003/health",
+    "nexus-agents": "http://127.0.0.1:9004/health",
+    "nexus-news": "http://127.0.0.1:9005/health",
+    "nexus-risk": "http://127.0.0.1:9006/health",
+    "nexus-executor": "http://127.0.0.1:9007/health",
+    "nexus-monitor": "http://127.0.0.1:9008/health"
+  }
 }

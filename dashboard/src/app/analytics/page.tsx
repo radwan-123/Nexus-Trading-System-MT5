@@ -220,6 +220,16 @@ export default function AnalyticsPage() {
         </div>
       )}
 
+      {/* P15/T15.4: تحذير حجم العينة — أي مقياس من <30 صفقة لا يدل على أداء */}
+      {!loading && s.total_trades < 30 && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-neon-gold/10 border border-neon-gold/30 text-[11px] text-neon-gold" dir="auto">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="font-bold">
+            ⚠ عينة غير كافية: كل المقاييس أعلاه محسوبة من {s.total_trades} صفقة فقط (&lt;30) — إحصائياً لا معنى لها (PF 87 من 3 صفقات مثال) — لا تُستخدم للقرار
+          </span>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex items-center gap-1 bg-bg-card rounded-lg p-1 border border-border-primary w-fit">
         {TABS.map((tab) => (

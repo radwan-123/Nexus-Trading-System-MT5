@@ -715,6 +715,129 @@
      ]
     }
    ]
+  },
+  {
+   "id": "P15",
+   "title": "مراجعة شاشة المتابعة للتطوير — Dashboard Monitoring Review (2026-11-20)",
+   "status": "IN_PROGRESS",
+   "progress": 44,
+   "tasks": [
+    {
+     "id": "T15.0",
+     "title": "تنفيذ المراجعة نفسها وتوثيق النتائج (الشاشة الرئيسية + ML + Analytics + Data-Import)",
+     "status": "COMPLETED",
+     "evidence": "مراجعة حية أثناء التشغيل: النظام يعمل بلا تداول (WATCH/REJECT طبيعي) — النوافذ كلها متصلة بـAPIs حية، لكن ثمانية فجوات عرض/شفافية موثقة أدناه",
+     "details": [
+      "الواجهة سليمة بنيوياً: كل نافذة تقرأ من endpoint حي (تحقق فعلي) — لا شاشات ميتة.",
+      "الفجوة 1: الشاشة الرئيسية لا تُظهر حالة 'shadow-only / لا نموذج معتمد' — المستخدم قد يظن النظام يتداول فعلاً (صفحة Capabilities تعرفها لكنها بعيدة).",
+      "الفجوة 2: سجل الأخبار يعرض 'WATCH conv=88% risk=REJECT' كل 10 ثوانٍ دون سبب الرفض (risk_reasoning يصل فارغاً من الـAPI).",
+      "الفجوة 3: Recent Signals يعرض نفس الإشارة مكررة عدة صفوف (نفس الشمعة تُعاد) — يحتاج dedup بـbar_id.",
+      "الفجوة 4: Analytics تعرض PF 87.54 وWin 6667% من 3 صفقات فقط — بلا أي تحذير حجم عينة (مضلل للفحص اليدوي).",
+      "الفجوة 5: صفحة ML كل مقاييسها 0.00 لأن Backtest الاقتصادي غير مربوط بالواجهة بعد (الممر الموثق في بحث الحافة).",
+      "الفجوة 6: Data-Import يعرض كل الفريمات 'لم يُستورد' رغم 1,032,947 صف فعلي في القاعدة — السجل يقرأ Redis backfill فقط، ومحاولة استيراد اليوم 16:16UTC فشلت بصمت 'duckdb insert failed' في كل الفريمات.",
+      "الفجوة 7: وضع النظام (paper/shadow) يُحفظ بـTTL 24 ساعة في Redis — ينسحب تلقائياً بعد يوم دون إشعار في الواجهة.",
+      "الفجوة 8: انقطاع MT5 worker لا يظهر كإنذار واضح في الشاشة الرئيسية (حدث مرة في جلسة 19/11)."
+     ]
+    },
+    {
+     "id": "T15.1",
+     "title": "شارة حالة صادقة دائمة في الشاشة الرئيسية: SHADOW-ONLY — لا نموذج معتمد (تختفي فقط بعد دورة قبول ناجحة)",
+     "status": "COMPLETED",
+     "evidence": "HonestStatusBanner في الشاشة الرئيسية — تقرأ /api/system/mode وتُظهر SHADOW/PAPER-ONLY مع شروط التفعيل الثلاثة"
+    },
+    {
+     "id": "T15.2",
+     "title": "إظهار سبب الرفض/التخفيض بجانب كل قرار WATCH (تمرير risk_reasoning وسبب العتبة 110 للواجهة)",
+     "status": "COMPLETED",
+     "evidence": "nexus_agents/main.py: risk_reasoning يُبنى للحكم غير BUY/SELL — تحقق حي: \"لا تنفيذ — الحكم WATCH (قناعة 40%)\""
+    },
+    {
+     "id": "T15.3",
+     "title": "Dedup لإشارات Recent Signals بـbar_id (عقد T3 موجود — يبلى في الواجهة فقط)",
+     "status": "COMPLETED",
+     "evidence": "ml-models page: dedup بـ(direction,conf,sl,tp,timestamp) — تsc نظيف"
+    },
+    {
+     "id": "T15.4",
+     "title": "تحذير حجم عينة في Analytics: أي مقياس محسوب من <30 صفقة يعرض وسم 'عينة غير كافية'",
+     "status": "COMPLETED",
+     "evidence": "Analytics: شريط ذهبي \"عينة غير كافية\" لأي مقياس من <30 صفقة"
+    },
+    {
+     "id": "T15.5",
+     "title": "ربط Backtest اقتصادي (PF/Equity) بمقاييس صفحة ML بدل خانات 0.00 الفارغة",
+     "status": "NOT_STARTED"
+    },
+    {
+     "id": "T15.6",
+     "title": "إصلاح Data-Import: مزامنة السجل مع القاعدة الفعلية + إظهار خطأ الاستيراد المكتوم 'duckdb insert failed' بدل الصمت",
+     "status": "NOT_STARTED"
+    },
+    {
+     "id": "T15.7",
+     "title": "إشعار انتهاء TTL لوضع الجلسة (بعد 24 ساعة) مع زر إعادة تفعيل من الشاشة",
+     "status": "NOT_STARTED"
+    },
+    {
+     "id": "T15.8",
+     "title": "إنذار مرئي عند انقطاع MT5 worker + عداد إعادة الاتصال في الشاشة الرئيسية",
+     "status": "IN_PROGRESS",
+     "evidence": "الجزء الخلفي مُصلَح: حلقة إعادة الاتصال كانت تشترط mt5.connected (شرط مستحيل) — أُزلت المنطق الخاطئ والاتصال عاد تلقائياً (mt5:true) — يتبقى الإنذار المرئي في الواجهة"
+    }
+   ]
+  },
+  {
+   "id": "P16",
+   "title": "شاشة الأخبار والتقويم الاقتصادي — مصدر MT5 + سجل تاريخي مرتبط بالشموع (2026-11-20)",
+   "status": "IN_PROGRESS",
+   "progress": 40,
+   "tasks": [
+    {
+     "id": "T16.0",
+     "title": "تشخيص شاشة الأخبار: البطاقات العليا كانت بيانات وهمية مكتوبة في الكود (MOCK_NEWS — تواريخ مايو = '197d ago') والتقويم الحي (126 حدثاً) يختفي تحت فلتر XAU لأنه أسفل الشاشة",
+     "status": "COMPLETED",
+     "evidence": "فحص الكود + السجلات: calendar_poll_ok count=126 كل 5 دقائق · mock fallback في NewsFeed.tsx"
+    },
+    {
+     "id": "T16.1",
+     "title": "وحدة قراءة تقويم MT5 (services/nexus_news/mt5_calendar.py): ملف الموديل MQ5 → CalendarEvent بلا تعديل حقول + حلقة إعادة قراءة كل 5 دقائق",
+     "status": "COMPLETED",
+     "evidence": "mt5_calendar.py جديد · 432 حدثاً في data/economic/nexus_economic_events.csv (OneRoyal)"
+    },
+    {
+     "id": "T16.2",
+     "title": "الواجهة: التقويم أعلى الشاشة بنفس نمطية بطاقات الأخبار (impact/عملة/ACT/F/P/عدّاد) + حذف MOCK كلياً + فلتر XAU يُطابَق بـUSD",
+     "status": "COMPLETED",
+     "evidence": "NewsFeed.tsx · tsc نظيف"
+    },
+    {
+     "id": "T16.3",
+     "title": "توصيل /api/news/calendar بسجل ماضي (history_hours) عبر بوابة 9000",
+     "status": "COMPLETED",
+     "evidence": "routers/news.py + main.py"
+    },
+    {
+     "id": "T16.4",
+     "title": "استيراد تاريخي أوسع: إعادة ضبط EA على MT5 (InpDaysBack≥365 · InpCurrencies=USD,EUR,GBP,JPY,CHF,AUD,CAD,NZD) — يحتاج إجراء من صاحب المشروع على المنصة",
+     "status": "NOT_STARTED",
+     "evidence": "mql5/economic_calendar_export.mq5 يدعم النافذة والأدوات — الملف الحالي 90 يوماً وUSD فقط"
+    },
+    {
+     "id": "T16.5",
+     "title": "جدول economic_events في DuckDB (time_utc/impact/actual/forecast/previous/surprise) مع فهرس زمني",
+     "status": "NOT_STARTED"
+    },
+    {
+     "id": "T16.6",
+     "title": "ربط الأحداث بالشموع التاريخية: ميزات قبل/بعد الحدث (دقائق لأقرب حدث عالي، مفاجأة actual-forecast، عدد أحداث 24س) في builder التدريب",
+     "status": "NOT_STARTED"
+    },
+    {
+     "id": "T16.7",
+     "title": "إعادة بناء dataset بالميزات الإخبارية (feature_schema_hash جديد تلقائياً) + مقارنة ML قبل/بعد على نفس split — الحكم يبقى PF خارج العينة",
+     "status": "NOT_STARTED"
+    }
+   ]
   }
  ],
  "open_issues": [
@@ -832,6 +955,16 @@
     "docs/REAL_DATA_AUDIT.md",
     "twice-verified OHLC logic (incl. Daily/Weekly/Monthly column-offset false positive corrected)"
    ]
+  },
+  {
+   "id": "I-016",
+   "issue": "Data-Import: محاولة الاستيراد 2026-11-20 16:16UTC فشلت بصمت 'duckdb insert failed' في كل الفريمات — خطأ مكتوم يحتاج تشخيصاً (يظهر في registry/XAUUSD)",
+   "severity": "medium"
+  },
+  {
+   "id": "I-017",
+   "issue": "Recent Signals في الشاشة الرئيسية يعرض إشارات مكررة لنفس الشمعة — عرض الواجهة لا يستفيد من عقد bar_id",
+   "severity": "medium"
   }
  ],
  "decisions": [

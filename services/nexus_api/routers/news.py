@@ -3,6 +3,7 @@ News router — latest news feed, calendar events, and per-symbol sentiment.
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import structlog
@@ -41,15 +42,35 @@ async def latest_news(
 async def economic_calendar(
     currency: str | None = Query(None),
     impact: str | None = Query(None),
+    history_hours: int = Query(0, ge=0, le=2160),
     redis: RedisClient = Depends(get_redis),
 ) -> list[dict[str, Any]]:
     cached = await redis.cache_get("news:calendar")
     if not cached or not isinstance(cached, list):
-        return []
+        cached = []
+    # P16: سجل ماضي من تقويم MT5 مباشرة من الخدمة
+    if history_hours > 0:
+        try:
+            import httpx
+            news_url = os.getenv("NEXUS_NEWS_URL", "http://127.0.0.1:9005")
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"{news_url}/api/news/calendar",
+                    params={"history_hours": history_hours,
+                            **({"impact": impact} if impact else {})},
+                )
+                if r.status_code == 200 and isinstance(r.json(), list):
+                    cached = r.json()
+        except Exception:
+            pass
 
     events = cached
     if currency:
-        events = [e for e in events if e.get("currency") == currency.upper()]
+        cur = currency.upper()
+        # XAU/BTC تُطابَق بعملاتها المحرّكة (تقويم MT5 لا يحتوي عملة XAU نفسها)
+        cur_map = {"XAU": {"USD", "XAU"}, "BTC": {"USD", "BTC"}}
+        allowed = cur_map.get(cur, {cur})
+        events = [e for e in events if (e.get("currency") or "").upper() in allowed]
     if impact:
         events = [e for e in events if e.get("impact") == impact]
     return events

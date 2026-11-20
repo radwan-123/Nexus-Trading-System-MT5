@@ -20,47 +20,15 @@ interface NewsItem {
 }
 
 interface CalendarEvent {
-  id: string;
+  id?: string;
   event_name: string;
   currency: string;
   impact: Impact;
-  forecast?: string;
-  previous?: string;
+  forecast?: string | null;
+  previous?: string | null;
+  actual?: string | null;
   timestamp: string;
 }
-
-// ── Mock Data (fixed timestamps — no Date.now() at module scope) ───────────────
-
-const MOCK_NEWS: NewsItem[] = [
-  // Gold / XAU
-  { id: 'n_xau1', headline: 'Gold Surges Past $3,300 as Safe-Haven Demand Spikes on US-China Tensions', source: 'Reuters', timestamp: '2026-05-06T22:30:00.000Z', impact: 'HIGH', sentiment: 'bullish', affected_currencies: ['XAU', 'USD'], finbert_score: 0.82 },
-  { id: 'n_xau2', headline: 'Fed Officials Signal Higher-for-Longer Rates — Headwind for Gold', source: 'Bloomberg', timestamp: '2026-05-06T20:15:00.000Z', impact: 'HIGH', sentiment: 'bearish', affected_currencies: ['XAU', 'USD'], finbert_score: -0.68 },
-  { id: 'n_xau3', headline: 'Central Banks Add 37 Tonnes to Gold Reserves in April — WGC', source: 'WGC', timestamp: '2026-05-06T18:00:00.000Z', impact: 'MEDIUM', sentiment: 'bullish', affected_currencies: ['XAU'], finbert_score: 0.55 },
-  { id: 'n_xau4', headline: 'US Dollar Index Slides to 3-Month Low, Supporting Gold Prices', source: 'CNBC', timestamp: '2026-05-06T15:30:00.000Z', impact: 'MEDIUM', sentiment: 'bullish', affected_currencies: ['XAU', 'USD'], finbert_score: 0.48 },
-  // Bitcoin / BTC
-  { id: 'n_btc1', headline: 'Bitcoin Breaks $97K as ETF Inflows Hit Monthly Record', source: 'CoinDesk', timestamp: '2026-05-06T22:00:00.000Z', impact: 'HIGH', sentiment: 'bullish', affected_currencies: ['BTC', 'USD'], finbert_score: 0.88 },
-  { id: 'n_btc2', headline: 'SEC Approves Two More Spot Bitcoin ETF Amendments', source: 'The Block', timestamp: '2026-05-06T19:45:00.000Z', impact: 'HIGH', sentiment: 'bullish', affected_currencies: ['BTC'], finbert_score: 0.75 },
-  { id: 'n_btc3', headline: 'Bitcoin Miners Capitulate as Hash Rate Drops 8% Post-Halving', source: 'Decrypt', timestamp: '2026-05-06T17:00:00.000Z', impact: 'MEDIUM', sentiment: 'bearish', affected_currencies: ['BTC'], finbert_score: -0.42 },
-  // Forex
-  { id: 'n1', headline: 'ECB Holds Rates Steady, Signals Possible Cut in September', source: 'Reuters', timestamp: '2026-05-06T11:55:00.000Z', impact: 'HIGH', sentiment: 'bearish', affected_currencies: ['EUR'], finbert_score: -0.72 },
-  { id: 'n2', headline: 'US Nonfarm Payrolls Beat Expectations at 275K', source: 'Bloomberg', timestamp: '2026-05-06T11:48:00.000Z', impact: 'HIGH', sentiment: 'bullish', affected_currencies: ['USD'], finbert_score: 0.85 },
-  { id: 'n3', headline: 'BOJ Deputy Governor: No Rush to Raise Rates Further', source: 'Nikkei', timestamp: '2026-05-06T11:35:00.000Z', impact: 'MEDIUM', sentiment: 'bearish', affected_currencies: ['JPY'], finbert_score: -0.45 },
-  { id: 'n4', headline: 'UK Manufacturing PMI Falls to 48.7, Below Forecast', source: 'Markit', timestamp: '2026-05-06T11:20:00.000Z', impact: 'MEDIUM', sentiment: 'bearish', affected_currencies: ['GBP'], finbert_score: -0.58 },
-  { id: 'n5', headline: 'Swiss National Bank Unexpectedly Cuts Rate by 25bps', source: 'SNB', timestamp: '2026-05-06T10:48:00.000Z', impact: 'HIGH', sentiment: 'bearish', affected_currencies: ['CHF'], finbert_score: -0.68 },
-  { id: 'n6', headline: 'Oil Prices Rise 2% on OPEC+ Output Cut Extension', source: 'CNBC', timestamp: '2026-05-06T10:30:00.000Z', impact: 'MEDIUM', sentiment: 'bullish', affected_currencies: ['CAD'], finbert_score: 0.55 },
-  { id: 'n7', headline: 'Fed Minutes: Officials See Progress on Inflation but Want More Data', source: 'Fed', timestamp: '2026-05-06T10:00:00.000Z', impact: 'HIGH', sentiment: 'neutral', affected_currencies: ['USD'], finbert_score: 0.08 },
-];
-
-const MOCK_CALENDAR: CalendarEvent[] = [
-  { id: 'c_xau1', event_name: 'US CPI (MoM) — Gold key driver', currency: 'XAU', impact: 'HIGH', forecast: '0.3%', previous: '0.4%', timestamp: '2026-05-07T12:30:00.000Z' },
-  { id: 'c_xau2', event_name: 'FOMC Meeting Minutes', currency: 'XAU', impact: 'HIGH', forecast: '-', previous: '-', timestamp: '2026-05-07T18:00:00.000Z' },
-  { id: 'c_btc1', event_name: 'Bitcoin Options Expiry ($2.8B notional)', currency: 'BTC', impact: 'HIGH', forecast: '-', previous: '-', timestamp: '2026-05-07T08:00:00.000Z' },
-  { id: 'c1', event_name: 'US CPI (MoM)', currency: 'USD', impact: 'HIGH', forecast: '0.3%', previous: '0.4%', timestamp: '2026-05-07T12:30:00.000Z' },
-  { id: 'c2', event_name: 'ECB Press Conference', currency: 'EUR', impact: 'HIGH', forecast: '-', previous: '-', timestamp: '2026-05-07T12:45:00.000Z' },
-  { id: 'c3', event_name: 'UK GDP (QoQ)', currency: 'GBP', impact: 'MEDIUM', forecast: '0.2%', previous: '0.1%', timestamp: '2026-05-07T14:00:00.000Z' },
-  { id: 'c4', event_name: 'Japan Core CPI (YoY)', currency: 'JPY', impact: 'MEDIUM', forecast: '2.8%', previous: '2.7%', timestamp: '2026-05-07T23:30:00.000Z' },
-  { id: 'c5', event_name: 'Canada Employment Change', currency: 'CAD', impact: 'MEDIUM', forecast: '25.0K', previous: '41.4K', timestamp: '2026-05-08T12:30:00.000Z' },
-];
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -180,18 +148,18 @@ export default function NewsFeed() {
       try {
         const [newsRes, calRes] = await Promise.all([
           apiClient.getNews(),
-          apiClient.getCalendar(),
+          apiClient.getCalendar(240),
         ]);
         if (cancelled) return;
-        if (newsRes.data.length > 0) setLiveNews(newsRes.data as unknown as NewsItem[]);
-        if (calRes.data.length > 0) setLiveCalendar(calRes.data as unknown as CalendarEvent[]);
-      } catch { /* offline — keep mock */ }
+        setLiveNews(newsRes.data as unknown as NewsItem[]);
+        setLiveCalendar(calRes.data as unknown as CalendarEvent[]);
+      } catch { /* offline — قوائم حية فقط (لا بيانات وهمية) */ }
     })();
     return () => { cancelled = true; };
   }, []);
 
-  const newsSource = liveNews ?? MOCK_NEWS;
-  const calendarSource = liveCalendar ?? MOCK_CALENDAR;
+  const newsSource = liveNews ?? [];
+  const calendarSource = liveCalendar ?? [];
 
   const blackout = useMemo(() => isBlackoutZone(calendarSource, now), [calendarSource, now]);
 
@@ -204,9 +172,14 @@ export default function NewsFeed() {
   }, [newsSource, impactFilter, currencyFilter]);
 
   const filteredCalendar = useMemo(() => {
+    // XAU/BTC ليستا عملات تقويم — تُطابَقان بعملة المحرك (USD)
+    const map: Record<string, string[]> = { XAU: ['USD', 'XAU'], BTC: ['USD', 'BTC'] };
     return calendarSource.filter((e) => {
       if (impactFilter !== 'ALL' && e.impact !== impactFilter) return false;
-      if (currencyFilter !== 'ALL' && e.currency !== currencyFilter) return false;
+      if (currencyFilter !== 'ALL') {
+        const allowed = map[currencyFilter] ?? [currencyFilter];
+        if (!allowed.includes(e.currency)) return false;
+      }
       return true;
     });
   }, [calendarSource, impactFilter, currencyFilter]);
@@ -274,8 +247,56 @@ export default function NewsFeed() {
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain">
-        {/* News items */}
+        {/* Economic Calendar — أعلى الشاشة بنفس نمطية بطاقات الأخبار (P16) */}
         <div className="px-3 py-2 space-y-2">
+          <h4 className="text-[10px] font-mono text-neon-purple uppercase tracking-widest">Economic Calendar — MT5</h4>
+          {filteredCalendar.map((event, idx) => {
+            const key = event.id ?? `${event.currency}-${event.timestamp}-${idx}`;
+            const diff = now === null ? 0 : new Date(event.timestamp).getTime() - now;
+            const isPast = now !== null && diff <= 0;
+            const isImminent = !isPast && now !== null && diff < 15 * 60_000;
+
+            return (
+              <div
+                key={key}
+                className={`rounded-lg border p-3 hover:bg-bg-tertiary/20 transition-colors ${
+                  isImminent ? 'bg-neon-red/5 border-neon-red/20' : isPast ? 'border-border-primary/10 bg-bg-primary/20 opacity-70' : 'border-border-primary/10 bg-bg-primary/30'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-1.5">
+                  <h4 className="text-xs font-semibold text-text-primary leading-snug flex-1">{event.event_name}</h4>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {impactBadge(event.impact)}
+                    <span className={`text-[10px] font-mono font-bold ${isPast ? 'text-text-muted' : isImminent ? 'text-neon-red animate-neon-pulse' : 'text-neon-cyan'}`}>
+                      {isPast ? 'DONE' : formatCountdown(event.timestamp, now)}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="rounded bg-neon-cyan/10 px-1.5 py-0.5 text-[9px] font-mono text-neon-cyan font-semibold">{event.currency}</span>
+                  <span className="text-[10px] font-mono text-text-muted">{new Date(event.timestamp).toISOString().slice(5, 16).replace('T', ' ')} UTC</span>
+                </div>
+                <div className="flex items-center gap-3 text-[10px] font-mono">
+                  {event.actual && (
+                    <span className="text-text-muted">ACT: <span className="text-text-secondary font-bold">{event.actual}</span></span>
+                  )}
+                  {event.forecast && (
+                    <span className="text-text-muted">F: <span className="text-text-secondary">{event.forecast}</span></span>
+                  )}
+                  {event.previous && (
+                    <span className="text-text-muted">P: <span className="text-text-secondary">{event.previous}</span></span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {filteredCalendar.length === 0 && (
+            <div className="text-center py-4 text-xs font-mono text-text-muted">لا أحداث تقويم — تنتظر بيانات MT5 (نافذة XAU تُطابَق بـUSD)</div>
+          )}
+        </div>
+
+        {/* News items */}
+        <div className="border-t border-border-primary/10 px-3 py-2 space-y-2">
           {filteredNews.map((item) => (
             <div
               key={item.id}
@@ -313,45 +334,7 @@ export default function NewsFeed() {
           )}
         </div>
 
-        {/* Economic Calendar */}
-        <div className="border-t border-border-primary/10 px-3 py-2">
-          <h4 className="text-[10px] font-mono text-neon-purple uppercase tracking-widest mb-2">Economic Calendar</h4>
-          <div className="space-y-1.5">
-            {filteredCalendar.map((event) => {
-              const diff = now === null ? 0 : new Date(event.timestamp).getTime() - now;
-              const isImminent = now !== null && diff > 0 && diff < 15 * 60_000;
-
-              return (
-                <div
-                  key={event.id}
-                  className={`flex items-center gap-2 rounded px-2.5 py-2 ${
-                    isImminent ? 'bg-neon-red/5 border border-neon-red/20' : 'bg-bg-primary/30'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {impactBadge(event.impact)}
-                    <span className="rounded bg-neon-cyan/10 px-1 py-0.5 text-[9px] font-mono text-neon-cyan font-semibold">{event.currency}</span>
-                  </div>
-                  <span className="text-[11px] font-mono text-text-primary flex-1 truncate">{event.event_name}</span>
-                  <div className="flex items-center gap-2 text-[10px] font-mono shrink-0">
-                    {event.forecast && (
-                      <span className="text-text-muted">F: <span className="text-text-secondary">{event.forecast}</span></span>
-                    )}
-                    {event.previous && (
-                      <span className="text-text-muted">P: <span className="text-text-secondary">{event.previous}</span></span>
-                    )}
-                  </div>
-                  <span className={`text-[10px] font-mono font-bold shrink-0 ${isImminent ? 'text-neon-red animate-neon-pulse' : 'text-neon-cyan'}`}>
-                    {formatCountdown(event.timestamp, now)}
-                  </span>
-                </div>
-              );
-            })}
-            {filteredCalendar.length === 0 && (
-              <div className="text-center py-4 text-xs font-mono text-text-muted">No upcoming events</div>
-            )}
-          </div>
-        </div>
+        {/* Economic Calendar (compact rows) — moved to top above (P16) */}
       </div>
     </NeonCard>
   );

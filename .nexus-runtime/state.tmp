@@ -1,0 +1,18 @@
+{
+  "status": "stopping",
+  "manager_pid": 12240,
+  "updated_at": "2026-11-21 00:20:43",
+  "trading_mode": "paper",
+  "services": {
+    "nexus-data": true,
+    "nexus-features": true,
+    "nexus-api": true,
+    "nexus-ml": true,
+    "nexus-agents": true,
+    "nexus-news": true,
+    "nexus-risk": true,
+    "nexus-executor": true,
+    "nexus-monitor": true
+  },
+  "dashboard": true
+}

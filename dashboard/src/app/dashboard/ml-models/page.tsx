@@ -337,11 +337,18 @@ export default function MLModelsPage() {
               <span className="text-[10px] text-text-muted ml-auto">{perf.recent_signals.length} signals</span>
             </div>
             <div className="max-h-[300px] overflow-y-auto scrollbar-hide">
-              {perf.recent_signals.length === 0 ? (
-                <div className="text-[10px] text-text-muted text-center py-4">No signals yet</div>
-              ) : (
-                perf.recent_signals.map((sig, i) => <SignalRow key={i} signal={sig} />)
-              )}
+              {(() => {
+                // P15/T15.3: dedup — نفس الشمعة تُعاد كل دورة؛ نعرض إشارة واحدة لكل (direction,conf,sl,tp,prob)
+                const seen = new Set<string>();
+                const unique = perf.recent_signals.filter((sig) => {
+                  const k = `${sig.direction}|${sig.confidence}|${sig.sl_pips}|${sig.tp_pips}|${sig.timestamp ?? ''}`;
+                  if (seen.has(k)) return false;
+                  seen.add(k);
+                  return true;
+                });
+                if (unique.length === 0) return <div className="text-[10px] text-text-muted text-center py-4">No signals yet</div>;
+                return unique.map((sig, i) => <SignalRow key={i} signal={sig} />);
+              })()}
             </div>
           </div>
         </>

@@ -12,7 +12,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -30,6 +30,7 @@ from shared.events import NewsAlertEvent
 from shared.models import CalendarEvent, NewsItem
 
 from .calendar_parser import CalendarParser
+from .mt5_calendar import economic_csv_path, load_mt5_csv, split_past_future
 from .news_fetcher import NewsFetcher
 from .social_sentiment import SentimentResult, SocialSentiment
 
@@ -79,6 +80,7 @@ _sentiment: SocialSentiment | None = None
 
 _latest_news: list[NewsItem] = []
 _latest_calendar: list[CalendarEvent] = []
+_mt5_calendar_events: list[CalendarEvent] = []  # P16: تقويم MT5 من ملف الموديل
 _bg_tasks: list[asyncio.Task[None]] = []
 
 
@@ -130,6 +132,10 @@ async def lifespan(app: FastAPI):
     _calendar = CalendarParser()
     _sentiment = SocialSentiment(use_finbert=USE_FINBERT)
 
+    # P16: تقويم MT5 — تحميل أولي ثم إعادة قراءة دورية (الموديل MQ5 يحدّث الملف)
+    global _mt5_calendar_events  # noqa: PLW0603
+    _mt5_calendar_events = load_mt5_csv(economic_csv_path())
+    _bg_tasks.append(asyncio.create_task(_mt5_csv_poll_loop()))
     _bg_tasks.append(asyncio.create_task(_news_poll_loop()))
     _bg_tasks.append(asyncio.create_task(_calendar_poll_loop()))
     _bg_tasks.append(asyncio.create_task(_heartbeat_loop()))
@@ -220,11 +226,40 @@ async def get_latest_news(
 async def get_calendar(
     minutes: int = Query(default=1440, ge=1, le=10080),
     impact: str | None = Query(default=None),
+    history_hours: int = Query(default=0, ge=0, le=24*90),
 ):
+    """تقويم اقتصادي: قادم + (اختيارياً) أحداث ماضية من تقويم MT5.
+
+    المصدر الأساس = ملف تقويم الوسيط MT5 (P16) مدموجاً مع المصادر الحية.
+    history_hours=0 → القادمة فقط. history_hours=N → يشمل ماضي N ساعة.
+    """
     if not _calendar:
         raise HTTPException(503, "Calendar parser not initialised")
 
-    events = await _calendar.get_upcoming_events(minutes=minutes)
+    now = datetime.now(timezone.utc)
+    merged: dict[tuple, CalendarEvent] = {}
+
+    # 1) مصدر MT5 (ملف الموديل MQ5) — له الأولوية عند التداخل
+    mt5_events = _mt5_calendar_events
+    past, future = split_past_future(mt5_events, now=now)
+    for e in future:
+        if (e.timestamp - now) <= timedelta(minutes=minutes):
+            merged[(e.event_name, e.currency, e.timestamp)] = e
+    if history_hours > 0:
+        for e in past:
+            if (now - e.timestamp) <= timedelta(hours=history_hours):
+                merged[(e.event_name, e.currency, e.timestamp)] = e
+
+    # 2) المصادر الحية (ForexFactory/investing) — ما لا يغطيه MT5
+    try:
+        live = await _calendar.get_upcoming_events(minutes=minutes)
+    except Exception:
+        live = []
+    for e in live:
+        key = (e.event_name, e.currency, e.timestamp)
+        merged.setdefault(key, e)
+
+    events = sorted(merged.values(), key=lambda e: e.timestamp)
     if impact:
         events = [e for e in events if e.impact == impact.lower()]
     return events
@@ -415,6 +450,27 @@ async def _publish_high_impact_news(items: list[NewsItem]) -> None:
             )
         except Exception as exc:
             log.error("news_alert_publish_error", error=str(exc))
+
+
+# ── Background: MT5 calendar CSV reload (P16) ───────────────────────────────
+
+async def _mt5_csv_poll_loop() -> None:
+    """إعادة قراءة ملف تقويم MT5 كل CALENDAR_POLL_SEC (الموديل MQ5 يحدّثه كل 5 دقائق)."""
+    global _mt5_calendar_events  # noqa: PLW0603
+    path = economic_csv_path()
+    log.info("mt5_calendar_loader_started", path=str(path), initial=len(_mt5_calendar_events))
+    while True:
+        try:
+            await asyncio.sleep(CALENDAR_POLL_SEC)
+            events = load_mt5_csv(path)
+            if events:
+                _mt5_calendar_events = events
+                log.info("mt5_calendar_reloaded", count=len(events),
+                         last=str(events[-1].timestamp) if events else "-")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.error("mt5_calendar_reload_error", error=str(exc))
 
 
 # ── Background: calendar polling ─────────────────────────────────────────────

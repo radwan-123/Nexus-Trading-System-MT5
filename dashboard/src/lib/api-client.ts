@@ -540,8 +540,8 @@ class ApiClient {
     return wrap(data);
   }
 
-  async getCalendar(): Promise<ApiResponse<CalendarEvent[]>> {
-    const res = await this.fetchPath('/api/news/calendar');
+  async getCalendar(historyHours = 0): Promise<ApiResponse<CalendarEvent[]>> {
+    const res = await this.fetchPath(`/api/news/calendar?history_hours=${historyHours}`);
     const data = await this.parseOk<CalendarEvent[]>(res);
     return wrap(data);
   }

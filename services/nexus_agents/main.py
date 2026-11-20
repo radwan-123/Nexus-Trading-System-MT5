@@ -290,6 +290,14 @@ async def _run_evaluation_cycle(
     try:
         final_state = validate_state(await _agent_graph.ainvoke(initial_state))
 
+        # P15/T15.2: سبب صريح للرفض/المراقبة بدل risk_reasoning فارغ
+        if final_state.get("verdict") not in ("BUY", "SELL"):
+            final_state["risk_reasoning"] = (
+                f"لا تنفيذ — الحكم {final_state.get('verdict')} "
+                f"(قناعة {final_state.get('verdict_conviction', 0)}%): "
+                + (final_state.get("verdict_reasoning") or "")[:180]
+            )
+
         if final_state.get("verdict") in ("BUY", "SELL") and final_state.get("risk_decision") == "APPROVE":
             await claim_active_signal(
                 redis_client.r,
