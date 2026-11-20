@@ -81,7 +81,8 @@ def load_candles(db_path: str, symbol: str, timeframe: str) -> pd.DataFrame:
 def build_dataset(symbol: str, timeframe: str, db_path: str,
                   feature_names: list[str], horizon: int,
                   label_mode: str = "future1",
-                  tp_atr: float = 1.5, sl_atr: float = 1.0, cost: float = 0.0) -> pd.DataFrame:
+                  tp_atr: float = 1.5, sl_atr: float = 1.0, cost: float = 0.0,
+                  with_spread: bool = False) -> pd.DataFrame:
     con = duckdb.connect(db_path, read_only=True)
     try:
         df = con.execute(
@@ -118,6 +119,30 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
 
     data = feats.dropna(subset=["label"] + feature_names).reset_index(drop=True)
     data = data[data["label"] >= 0].reset_index(drop=True)
+
+    # T-edge: ميزة السبريد الحقيقي (من تِكات الوسيط عبر spread_by_minute)
+    if with_spread:
+        try:
+            scon = duckdb.connect(db_path, read_only=True)
+            spr = scon.execute(
+                "SELECT minute, avg_spread FROM spread_by_minute WHERE symbol=?",
+                [symbol],
+            ).df()
+            scon.close()
+            if spr.empty:
+                raise SystemExit("--with-spread: جدول spread_by_minute فارغ (شغّل scripts/build_spread_feature.py)")
+            spr = spr.rename(columns={"avg_spread": "spread_real"})
+            data_ts = pd.to_datetime(data["timestamp"])
+            data = data.merge(
+                spr.assign(minute=pd.to_datetime(spr["minute"])),
+                left_on=data_ts.dt.floor("min"), right_on="minute", how="left",
+            ).drop(columns=["minute", "key_0"], errors="ignore")
+            # السبريد متاح فقط من 2026-01-28 — نبني الـdataset على نطاق السبريد لعدالة التدريب
+            data = data.dropna(subset=["spread_real"]).reset_index(drop=True)
+            feature_names = list(feature_names) + ["spread_real"]
+        except duckdb.CatalogException:
+            raise SystemExit("--with-spread: جدول spread_by_minute غير موجود")
+
     return data
 
 
@@ -215,17 +240,20 @@ def main() -> None:
     ap.add_argument("--tp-atr", type=float, default=1.5)
     ap.add_argument("--sl-atr", type=float, default=1.0)
     ap.add_argument("--cost", type=float, default=0.30, help="تكلفة ذهاب-إياب بوحدات السعر")
+    ap.add_argument("--with-spread", action="store_true", help="إضافة ميزة السبريد الحقيقي (نطاق 2026-01-28+)")
     args = ap.parse_args()
     horizon = args.horizon if args.horizon is not None else LABEL_HORIZONS_BARS["live_history"]
     label_config = {"mode": args.label_mode, "horizon": horizon,
-                    "tp_atr": args.tp_atr, "sl_atr": args.sl_atr, "cost": args.cost}
+                    "tp_atr": args.tp_atr, "sl_atr": args.sl_atr, "cost": args.cost,
+                    "with_spread": args.with_spread}
 
     names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
     feature_names = json.loads(names_path.read_text(encoding="utf-8"))
     fhash = feature_schema_hash(args.symbol, feature_names)
 
     data = build_dataset(args.symbol, args.timeframe, args.db, feature_names,
-                         horizon, args.label_mode, args.tp_atr, args.sl_atr, args.cost)
+                         horizon, args.label_mode, args.tp_atr, args.sl_atr, args.cost,
+                         with_spread=args.with_spread)
 
     dist = label_distribution(data["label"].to_numpy())
     assert_class_minimum(data["label"].to_numpy())

@@ -27,3 +27,13 @@
 5. جمع بيانات shadow حية أطول (البنية جاهزة — وضع shadow في executor).
 
 **قاعدة حاكمة معتمدة:** لا تُعرض أرقام accuracy كمقياس اعتماد للتداول — الحكم الاقتصادي في backtest بنظام SL/TP فعلي (PF>1.15 بعد التكاليف).
+
+## التحديث 2 — ميزة السبريد الحقيقي (2026-11-19 مساءً)
+بناء spread_by_minute من 4GB تِكات (266,287 دقيقة، 9 أشهر — scripts/build_spread_feature.py) + --with-spread في الـbuilder.
+
+| مخطط | dataset_id | ML test | baseline majority | الحكم |
+|---|---|---|---|---|
+| future1 + spread (49,804 صف، 25 ميزة) | ds_8ee6d77f7f16576261aec990 | 0.4999 | 0.5062 | أقل من baseline |
+| triple h3 cost0.30 + spread | ds_73b803027bfd893ea3787c5b | 0.5624 | 0.6025 | أقل من baseline |
+
+**السبريد الحقيقي كإضافة لم يغيّر النتيجة** — 6/6 تجارب تحت baseline. الميزات السعرية-الفنية لا تحمل حافة هنا؛ الأولوية للممرات #3 (meta-labeling) و#4 (backtest اقتصادي PF) و#5 (shadow حي).

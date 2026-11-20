@@ -202,3 +202,8 @@
 - كلها أقل من majority baseline خارج العينة (0.5851<0.6092 · 0.5641<0.6457 · 0.4986<0.5587).
 - **استنتاج موثق: ميزات TA الحالية بلا حافة قابلة للتداول على أي مخطط تسمية** — docs/EDGE_SEARCH_REPORT.md مع الممرات المقترحة.
 - الحزمة الكاملة ما زالت خضراء (288 passed).
+
+## 2026-11-19 — ميزة السبريد الحقيقي (تحديث بحث الحافة)
+- scripts/build_spread_feature.py: spread_by_minute من 4GB تِكات (266,287 دقيقة/9 أشهر — median 0.27$).
+- builder --with-spread: dataset بالسبريد (49,804 صف) — future1: ML 0.4999 < 0.5062 · triple h3: 0.5624 < 0.6025.
+- **6/6 تجارب تحت baseline — ميزات TA+spread بلا حافة.** الممر التالي: meta-labeling / backtest PF اقتصادي / shadow حي.
