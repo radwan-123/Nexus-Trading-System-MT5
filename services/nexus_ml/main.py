@@ -537,6 +537,80 @@ async def _maybe_log_label_distribution(symbol: str, history_key: str) -> None:
         logger.debug("label distribution log failed", exc_info=True)
 
 
+async def _accumulate_training_history(symbol: str, timeframe: str, msg_id: str, raw: dict[str, str]) -> None:
+    """T8/T4: تجميع سجل التدريب — منفصل عن بوابة operational-TF (كان يقذف شموع M5
+    عندما يختار المحدد الآلي إطاراً آخر)."""
+    assert _redis is not None
+    # F-02: full raw bar from the feature event when available (SL/TP
+    # and ATR targets need open/high/low/volume, which feature dicts
+    # deliberately exclude — including close!).
+    ev_ohlcv = {}
+    # The stream flattens dicts: ohlcv.open / ohlcv.high / ...
+    if any(k.startswith("ohlcv.") for k in raw):
+        for fld in ("open", "high", "low", "close", "volume"):
+            try:
+                ev_ohlcv[fld] = float(raw.get(f"ohlcv.{fld}", 0.0))
+            except (TypeError, ValueError):
+                ev_ohlcv[fld] = 0.0
+    elif isinstance(raw.get("ohlcv"), dict):
+        ev_ohlcv = raw["ohlcv"]
+    # close comes from the raw bar (features exclude it by design).
+    close = float(ev_ohlcv.get("close", 0) or 0)
+    ohlcv = {
+        "open": float(ev_ohlcv.get("open", 0)),
+        "high": float(ev_ohlcv.get("high", 0)),
+        "low": float(ev_ohlcv.get("low", 0)),
+        "close": float(ev_ohlcv.get("close", 0)) or close,
+        "volume": float(ev_ohlcv.get("volume", 0)),
+    }
+    history_key = f"nexus:features:history:{symbol}"
+    ts = str(raw.get("bar_timestamp", "") or raw.get("timestamp", "") or
+             datetime.now(timezone.utc).isoformat())
+
+    # ── F-01: forward-looking labeling ──────────────────────────
+    # Finalize the PREVIOUS pending record for this symbol+timeframe
+    # with the current close, then park this bar's record as pending.
+    key = (symbol, timeframe)
+    # T3: dedup ML history — رفض التسجيل إذا آخر bar مطابق (bar_id).
+    rec_bar_id = str(raw.get("bar_id", ""))
+    pending = _pending_record_per_symbol.get(key)
+    if pending is not None and pending.get("bar_id") and rec_bar_id and pending["bar_id"] == rec_bar_id:
+        logger.debug("history.duplicate_bar_skipped %s", rec_bar_id)
+        return
+    if (
+        pending is not None
+        and pending["close"] > 0
+        and close > 0
+        and close != pending["close"]  # same-bar re-publish guard
+    ):
+        labeled = dict(pending)
+        labeled["label"] = 1 if close > pending["close"] else 0
+        labeled["future_close"] = close
+        labeled["horizon_bars"] = 1
+        record = json.dumps(labeled)
+        await _redis.rpush(history_key, record)
+        await _redis.ltrim(history_key, -10000, -1)
+        # T4: توزيع labels يُنشر في السجل يومياً (أو كل 500 تسمية).
+        await _maybe_log_label_distribution(symbol, history_key)
+    _pending_record_per_symbol[key] = {
+        "features": {k: v for k, v in raw.items() if k.startswith("features.") and _is_float(v)},
+        "ohlcv": ohlcv,
+        "timestamp": ts,
+        "close": close,
+        "timeframe": timeframe,
+        "bar_id": rec_bar_id or str(raw.get("bar_timestamp", "")),
+        "bar_timestamp": str(raw.get("bar_timestamp", "") or ts),
+    }
+
+
+def _is_float(v: str) -> bool:
+    try:
+        float(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
     assert _redis is not None and _ensemble is not None
 
@@ -614,6 +688,15 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
             except Exception:
                 logger.debug("dynamic_tf update skipped", exc_info=True)
 
+        # T-fix: تجميع سجل التدريب (إطار M5) قبل بوابة operational-TF —
+        # المحدد الآلي قد يختار M1 فيقذف كل شموع M5 التدريبية (كان يسقط التراكم).
+        training_tf = os.getenv("NEXUS_TRAINING_TF", "M5").upper()
+        if timeframe and timeframe == training_tf:
+            try:
+                await _accumulate_training_history(symbol, timeframe, msg_id, raw)
+            except Exception:
+                logger.error("Failed to accumulate feature history", exc_info=True)
+
         # Only signal on the live operational TF to avoid triple-firing.
         operational_tf = os.getenv("NEXUS_OPERATIONAL_TF", "M5").upper()
         try:
@@ -656,87 +739,6 @@ async def _handle_feature_event(msg_id: str, raw: dict[str, str]) -> None:
 
         # Filter to numeric-only for SignalEvent (Pydantic expects dict[str, float])
         numeric_features = {k: v for k, v in features_dict.items() if isinstance(v, (int, float))}
-
-        # Accumulate feature history for model training on EVERY processed bar —
-        # not just bars that happen to produce an actionable BUY/SELL verdict.
-        # Gating this behind the NO_TRADE return starved the walk-forward
-        # trainer's min_train_samples threshold for weeks (rule-based/ensemble
-        # signals are NO_TRADE most of the time by design).
-        try:
-            from datetime import datetime, timezone as _tz
-            timeframe = str(raw.get("timeframe") or features_dict.get("timeframe") or "M5")
-            # F-02: full raw bar from the feature event when available (SL/TP
-            # and ATR targets need open/high/low/volume, which feature dicts
-            # deliberately exclude — including close!).
-            ev_ohlcv = {}
-            # The stream flattens dicts: ohlcv.open / ohlcv.high / ...
-            if any(k.startswith("ohlcv.") for k in raw):
-                for fld in ("open", "high", "low", "close", "volume"):
-                    try:
-                        ev_ohlcv[fld] = float(raw.get(f"ohlcv.{fld}", 0.0))
-                    except (TypeError, ValueError):
-                        ev_ohlcv[fld] = 0.0
-            elif isinstance(raw.get("ohlcv"), dict):
-                ev_ohlcv = raw["ohlcv"]
-            # close comes from the raw bar (features exclude it by design).
-            close = float(ev_ohlcv.get("close", 0) or features_dict.get("close", 0) or 0)
-            ohlcv = {
-                "open": float(ev_ohlcv.get("open", features_dict.get("open", 0))),
-                "high": float(ev_ohlcv.get("high", features_dict.get("high", 0))),
-                "low": float(ev_ohlcv.get("low", features_dict.get("low", 0))),
-                "close": float(ev_ohlcv.get("close", 0)) or close,
-                "volume": float(ev_ohlcv.get("volume", features_dict.get("volume", 0))),
-            }
-            history_key = f"nexus:features:history:{symbol}"
-            # Timestamp: features don't carry a bar timestamp; use the event's
-            # arrival time (UTC) so walk-forward folds can group by month.
-            ts = (
-                features_dict.get("timestamp")
-                or raw.get("timestamp")
-                or datetime.now(_tz.utc).isoformat()
-            )
-
-            # ── F-01: forward-looking labeling ──────────────────────────
-            # Finalize the PREVIOUS pending record for this symbol+timeframe
-            # with the current close, then park this bar's record as pending.
-            # After a restart the first bar has no pending predecessor — it
-            # simply becomes the new pending record (one unlabeled sample is
-            # dropped per restart, which is the honest cost of avoiding a
-            # past-looking label).
-            key = (symbol, timeframe)
-            # T3: dedup ML history — رفض التسجيل إذا آخر bar مطابق (bar_id).
-            rec_bar_id = str(raw.get("bar_id", ""))
-            pending = _pending_record_per_symbol.get(key)
-            if pending is not None and pending.get("bar_id") and rec_bar_id and pending["bar_id"] == rec_bar_id:
-                # نفس الشمعة أُعيد نشرها — لا تُسجل مرتين (عقد T3).
-                await _redis.xack(RedisStream.FEATURE_STREAM, CONSUMER_GROUP, msg_id)
-                return
-            if (
-                pending is not None
-                and pending["close"] > 0
-                and close > 0
-                and close != pending["close"]  # same-bar re-publish guard
-            ):
-                labeled = dict(pending)
-                labeled["label"] = 1 if close > pending["close"] else 0
-                labeled["future_close"] = close
-                labeled["horizon_bars"] = 1
-                record = json.dumps(labeled)
-                await _redis.rpush(history_key, record)
-                await _redis.ltrim(history_key, -10000, -1)
-                # T4: توزيع labels يُنشر في السجل يومياً (أو كل 500 تسمية).
-                await _maybe_log_label_distribution(symbol, history_key)
-            _pending_record_per_symbol[key] = {
-                "features": numeric_features,
-                "ohlcv": ohlcv,
-                "timestamp": ts,
-                "close": close,
-                "timeframe": timeframe,
-                "bar_id": rec_bar_id or str(raw.get("bar_timestamp", "")),
-                "bar_timestamp": str(raw.get("bar_timestamp", "") or ts),
-            }
-        except Exception:
-            logger.debug("Failed to accumulate feature history", exc_info=True)
 
         if verdict == Verdict.NO_TRADE:
             await _redis.xack(RedisStream.FEATURE_STREAM, CONSUMER_GROUP, msg_id)

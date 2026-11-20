@@ -207,3 +207,10 @@
 - scripts/build_spread_feature.py: spread_by_minute من 4GB تِكات (266,287 دقيقة/9 أشهر — median 0.27$).
 - builder --with-spread: dataset بالسبريد (49,804 صف) — future1: ML 0.4999 < 0.5062 · triple h3: 0.5624 < 0.6025.
 - **6/6 تجارب تحت baseline — ميزات TA+spread بلا حافة.** الممر التالي: meta-labeling / backtest PF اقتصادي / shadow حي.
+
+## 2026-11-20 — تشغيل النظام الحي (بأمر المستخدم للفحص اليدوي)
+- Docker/systemd في WSL معطّلان → Redis أصلي داخل WSL (--protected-mode no — كان يرفض عملاء غير loopback) مع جلسة sleep infinity للإبقاء.
+- إصلاح قفل DuckDB: nexus-api يبدأ أخيراً بعد nexus-data (قفل قراءة-كتابة).
+- إصلاح حي مهم: **المحدد الآلي اختار M1 (ultra-scalp) فكان يقذف كل شموع M5 التدريبية** عبر بوابة operational-TF → فصل التجميع عن البوابة (دالة _accumulate_training_history تعمل لإطار التدريب M5 دائماً).
+- النتيجة الحية: كل الخدمات التسع 200 · mt5:true · features تنشر بـbar_id (عقد T3 يعمل) · **سجل التدريب يتكدس حياً (history=2 ويزيد كل 5 دقائق)** · predict يعمل (BUY 0.60) · capabilities 200 · dashboard 200.
+- ملاحظة: MT5 worker انقطع مرة وأُعيد تشغيل nexus-data — أضف مراقبة إعادة اتصال لاحقاً.
