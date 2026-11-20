@@ -46,7 +46,9 @@ def feature_schema_hash(symbol: str, feature_names: list[str]) -> str:
 
 
 def dataset_id_for(symbol: str, timeframe: str, fhash: str, n_rows: int,
-                   ts_min: str, ts_max: str, data_source: str) -> str:
+                   ts_min: str, ts_max: str, data_source: str,
+                   label_config: dict | None = None) -> str:
+    lc = label_config or {}
     payload = json.dumps({
         "schema_version": SCHEMA_VERSION,
         "symbol": symbol, "timeframe": timeframe,
@@ -54,6 +56,7 @@ def dataset_id_for(symbol: str, timeframe: str, fhash: str, n_rows: int,
         "n_rows": n_rows, "ts_min": ts_min, "ts_max": ts_max,
         "data_source": data_source,
         "split_ratios": SPLIT_RATIOS,
+        "label_config": lc,
     }, sort_keys=True)
     return "ds_" + hashlib.sha256(payload.encode()).hexdigest()[:24]
 
@@ -76,7 +79,9 @@ def load_candles(db_path: str, symbol: str, timeframe: str) -> pd.DataFrame:
 
 
 def build_dataset(symbol: str, timeframe: str, db_path: str,
-                  feature_names: list[str], horizon: int) -> pd.DataFrame:
+                  feature_names: list[str], horizon: int,
+                  label_mode: str = "future1",
+                  tp_atr: float = 1.5, sl_atr: float = 1.0, cost: float = 0.0) -> pd.DataFrame:
     con = duckdb.connect(db_path, read_only=True)
     try:
         df = con.execute(
@@ -96,12 +101,20 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
     if missing:
         raise SystemExit(f"محرك الإنتاج ينقصه أعمدة: {missing}")
 
-    # Labels مستقبلية (عقد T4): 1 إذا close[t+h] > close[t] — آخر h صفوف بلا مستقبل
-    close = feats["close"].to_numpy()
-    label = np.full(len(feats), -1, dtype=np.int8)
-    label[:-horizon] = [future_label(close[i], close[i + horizon])
-                        for i in range(len(close) - horizon)]
-    feats["label"] = label
+    if label_mode == "triple_barrier":
+        # T8+: أفق صفقة كامل (TP/SL تكيّفي بـATR + تكلفة داخل الهدف) — عقد P6
+        from services.nexus_ml.labels import triple_barrier_labels
+        feats["label"] = triple_barrier_labels(
+            feats, horizon=horizon, tp_atr=tp_atr, sl_atr=sl_atr, cost=cost,
+            ambiguous="sl",
+        )
+    else:
+        # عقد T4: 1 إذا close[t+h] > close[t] — آخر h صفوف بلا مستقبل
+        close = feats["close"].to_numpy()
+        label = np.full(len(feats), -1, dtype=np.int8)
+        label[:-horizon] = [future_label(close[i], close[i + horizon])
+                            for i in range(len(close) - horizon)]
+        feats["label"] = label
 
     data = feats.dropna(subset=["label"] + feature_names).reset_index(drop=True)
     data = data[data["label"] >= 0].reset_index(drop=True)
@@ -196,21 +209,31 @@ def main() -> None:
     ap.add_argument("--db", default=os.getenv("NEXUS_DATASET_DB", str(ROOT / "data" / "nexus.duckdb")))
     ap.add_argument("--data-source", default="broker_files+live_duckdb")
     ap.add_argument("--rebuild", action="store_true", help="حذف وصف dataset_id من جديد")
+    ap.add_argument("--label-mode", default="future1", choices=["future1", "triple_barrier"])
+    ap.add_argument("--horizon", type=int, default=None,
+                    help="أفق التسمية بالشموع (افتراضي: عقد T4 live_history)")
+    ap.add_argument("--tp-atr", type=float, default=1.5)
+    ap.add_argument("--sl-atr", type=float, default=1.0)
+    ap.add_argument("--cost", type=float, default=0.30, help="تكلفة ذهاب-إياب بوحدات السعر")
     args = ap.parse_args()
+    horizon = args.horizon if args.horizon is not None else LABEL_HORIZONS_BARS["live_history"]
+    label_config = {"mode": args.label_mode, "horizon": horizon,
+                    "tp_atr": args.tp_atr, "sl_atr": args.sl_atr, "cost": args.cost}
 
     names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
     feature_names = json.loads(names_path.read_text(encoding="utf-8"))
     fhash = feature_schema_hash(args.symbol, feature_names)
 
     data = build_dataset(args.symbol, args.timeframe, args.db, feature_names,
-                         LABEL_HORIZONS_BARS["live_history"])
+                         horizon, args.label_mode, args.tp_atr, args.sl_atr, args.cost)
 
     dist = label_distribution(data["label"].to_numpy())
     assert_class_minimum(data["label"].to_numpy())
 
     ts_min = str(data["timestamp"].iloc[0])
     ts_max = str(data["timestamp"].iloc[-1])
-    ds_id = dataset_id_for(args.symbol, args.timeframe, fhash, len(data), ts_min, ts_max, args.data_source)
+    ds_id = dataset_id_for(args.symbol, args.timeframe, fhash, len(data), ts_min, ts_max,
+                           args.data_source, label_config)
 
     # لا استبدال صامت لنفس dataset_id (إعادة بناء = نفس الأرقام حسباً)
     con = duckdb.connect(args.db, read_only=True)

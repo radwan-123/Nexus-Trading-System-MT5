@@ -1,20 +1,20 @@
 {
- "dataset_id": "ds_40d7528be5c3699a641d129e",
+ "dataset_id": "ds_336f7c960f137e9952a4c423",
  "stored": {
-  "stored_rows": 8253,
-  "train": 5777,
-  "val": 1237,
-  "test": 1239
+  "stored_rows": 98909,
+  "train": 69236,
+  "val": 14836,
+  "test": 14837
  },
  "distribution": {
-  "up": 4168,
-  "down": 4085,
-  "total": 8253,
-  "up_ratio": 0.505,
-  "down_ratio": 0.495
+  "up": 46370,
+  "down": 52539,
+  "total": 98909,
+  "up_ratio": 0.4688,
+  "down_ratio": 0.5312
  },
  "feature_schema_hash": "9b7d7742d30dccbe",
  "ts_min": "2025-06-29 22:00:00",
- "ts_max": "2026-11-18 19:00:00",
+ "ts_max": "2026-11-18 20:40:00",
  "schema_version": 2
 }
