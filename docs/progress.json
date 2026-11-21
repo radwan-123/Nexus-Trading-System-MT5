@@ -720,7 +720,7 @@
    "id": "P15",
    "title": "مراجعة شاشة المتابعة للتطوير — Dashboard Monitoring Review (2026-11-20)",
    "status": "IN_PROGRESS",
-   "progress": 33,
+   "progress": 88,
    "tasks": [
     {
      "id": "T15.0",
@@ -793,7 +793,7 @@
    "id": "P16",
    "title": "شاشة الأخبار والتقويم الاقتصادي — مصدر MT5 + سجل تاريخي مرتبط بالشموع (2026-11-20)",
    "status": "IN_PROGRESS",
-   "progress": 40,
+   "progress": 50,
    "tasks": [
     {
      "id": "T16.0",
