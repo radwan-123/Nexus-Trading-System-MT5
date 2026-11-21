@@ -188,13 +188,16 @@ class DuckDBClient:
         for attempt in range(1, retries + 1):
             try:
                 if self._read_only:
-                    # Skip the write-bootstrap on read-only: nexus-data owns the
-                    # file and has the write lock (especially on Windows).
-                    # Open directly read-only — tables already exist if nexus-data
-                    # started first (which run.py guarantees via health-gate).
-                    self._conn = await asyncio.to_thread(
-                        duckdb.connect, self._db_path, read_only=True,
+                    # T15.6b: read_only لا يفتح اتصالاً دائماً — كل استعلام يفتح/يغلق
+                    # مؤقتاً (_try_ephemeral_connect) حتى لا يقبض nexus-api القفل
+                    # على nexus-data عند أي إعادة إقلاع خارج الترتيب المثالي.
+                    self._conn = None
+                    logger.info(
+                        "duckdb.initialised_ephemeral",
+                        path=self._db_path,
+                        read_only=True,
                     )
+                    return
                 else:
                     self._conn = await asyncio.to_thread(duckdb.connect, self._db_path)
                     await asyncio.to_thread(self._conn.execute, _INIT_SQL)
@@ -239,6 +242,19 @@ class DuckDBClient:
         params: list[Any] | None = None,
     ) -> list[dict[str, Any]]:
         if self._conn is None:
+            # T15.x: وضع read_only (nexus-api) — اتصال مؤقت لكل استعلام بدل قفل دائم
+            if self._read_only:
+                if await self._try_ephemeral_connect():
+                    try:
+                        async with self._lock:
+                            return await asyncio.to_thread(self._execute, sql, params)
+                    except Exception as exc:
+                        logger.warning("duckdb.query_error", sql=sql[:120], error=str(exc))
+                        return []
+                    finally:
+                        await self._close_ephemeral()
+                logger.warning("duckdb.readonly_busy", sql=sql[:120])
+                return []
             return []
         try:
             async with self._lock:
@@ -250,6 +266,26 @@ class DuckDBClient:
             # Gracefully handle missing tables, schema mismatches, etc.
             logger.warning("duckdb.query_error", sql=sql[:120], error=str(exc))
             return []
+
+    async def _try_ephemeral_connect(self) -> bool:
+        """فتح read_only قصير العمر — يفشل بهدوء إذا كان الكاتب (nexus-data) ماسكاً الملف."""
+        try:
+            self._conn = await asyncio.to_thread(
+                duckdb.connect, self._db_path, read_only=True,
+            )
+            return True
+        except Exception as exc:
+            self._conn = None
+            logger.debug("duckdb.ephemeral_connect_failed", error=str(exc))
+            return False
+
+    async def _close_ephemeral(self) -> None:
+        try:
+            if self._conn is not None:
+                await asyncio.to_thread(self._conn.close)
+        except Exception:
+            pass
+        self._conn = None
 
     def _execute(
         self,
@@ -266,8 +302,11 @@ class DuckDBClient:
         """Execute a statement without returning results."""
         if self._conn is None:
             return
-        async with self._lock:
-            await asyncio.to_thread(self.conn.execute, sql, params or [])
+        try:
+            async with self._lock:
+                await asyncio.to_thread(self.conn.execute, sql, params or [])
+        except Exception as exc:
+            logger.warning("duckdb.execute_error", sql=sql[:120], error=str(exc))
 
     # ── Tick ─────────────────────────────────────────────────────────────
 

@@ -19,6 +19,7 @@ interface TfRecord {
   last_run_new?: number;
   mode?: string;
   updated_at?: string;
+  error?: string;
 }
 
 interface Registry {
@@ -38,6 +39,8 @@ interface Progress {
   error?: string | null;
   task_running?: boolean;
   registry?: Record<string, TfRecord>;
+  db_timeframes?: Record<string, { rows: number; last_ts: string }>;
+  db_total_rows?: number;
 }
 
 export default function DataImportPage() {
@@ -240,16 +243,22 @@ export default function DataImportPage() {
           <tbody>
             {TIMEFRAMES.map((tf) => {
               const rec: TfRecord | undefined = registry[tf];
+              // T15.6: القاعدة الفعلية هي مصدر الحقيقة — السجل (Redis) يُكمَّل فقط
+              const db = progress?.db_timeframes?.[tf];
+              const lastTs = rec?.last_ts ?? db?.last_ts;
+              const rows = rec?.bars_total ?? db?.rows;
+              const lastRunNew = rec?.last_run_new;
+              const err = rec?.error;
               return (
                 <tr key={tf} className="border-b border-border-primary/50 hover:bg-bg-primary/50">
                   <td className="px-5 py-2.5 font-bold text-text-primary">{tf}</td>
                   <td className="px-5 py-2.5 text-text-muted font-mono text-xs" dir="ltr">
-                    {rec?.last_ts ? rec.last_ts.slice(0, 16).replace('T', ' ') : '—'}
+                    {lastTs ? String(lastTs).slice(0, 16).replace('T', ' ') : '—'}
                   </td>
-                  <td className="px-5 py-2.5 text-text-muted">{rec?.bars_total ?? '—'}</td>
+                  <td className="px-5 py-2.5 text-text-muted">{rows ?? '—'}</td>
                   <td className="px-5 py-2.5">
-                    {rec?.last_run_new != null && rec.last_run_new > 0
-                      ? <span className="text-neon-green">+{rec.last_run_new}</span>
+                    {lastRunNew != null && lastRunNew > 0
+                      ? <span className="text-neon-green">+{lastRunNew}</span>
                       : <span className="text-text-muted">—</span>}
                   </td>
                   <td className="px-5 py-2.5 text-text-muted text-xs font-mono" dir="ltr">
@@ -259,6 +268,14 @@ export default function DataImportPage() {
                     {progress?.current === tf ? (
                       <span className="inline-flex items-center gap-1 text-neon-yellow text-xs">
                         <Loader2 className="h-3 w-3 animate-spin" /> جارٍ
+                      </span>
+                    ) : err ? (
+                      <span className="inline-flex items-center gap-1 text-neon-red text-xs" title={err}>
+                        <AlertTriangle className="h-3 w-3" /> خطأ: {err.slice(0, 40)}
+                      </span>
+                    ) : db?.rows ? (
+                      <span className="inline-flex items-center gap-1 text-neon-green text-xs">
+                        <CheckCircle2 className="h-3 w-3" /> مخزّن ({db.rows.toLocaleString()})
                       </span>
                     ) : rec?.last_ts ? (
                       <span className="inline-flex items-center gap-1 text-neon-green text-xs">

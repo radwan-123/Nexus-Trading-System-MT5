@@ -71,8 +71,16 @@ def _parse_start(value: str | None) -> datetime:
             return datetime(2024, 1, 1, tzinfo=timezone.utc)
 
 
-async def registry_status(redis_client: RedisClient, symbol: str) -> dict[str, Any]:
-    """Read the import registry for one symbol."""
+async def registry_status(
+    redis_client: RedisClient, symbol: str,
+    *, db_stats: dict[str, dict] | None = None,
+) -> dict[str, Any]:
+    """Read the import registry for one symbol.
+
+    T15.6: يُدمَج دائماً مع إحصاء القاعدة الفعلية (صفوف/آخر شمعة لكل فريم) —
+    السجل في Redis وحده كان يعرض "لم يُستورد" رغم 1.03M صف مخزّنة،
+    ويُظهر الخطأ الأخير إن وُجد بدل الصمت الكامل.
+    """
     raw = await redis_client.r.hgetall(REGISTRY_KEY_TPL.format(symbol=symbol.upper()))
     out: dict[str, Any] = {"symbol": symbol.upper(), "timeframes": {}}
     for tf, blob in (raw or {}).items():
@@ -80,11 +88,36 @@ async def registry_status(redis_client: RedisClient, symbol: str) -> dict[str, A
             out["timeframes"][tf] = json.loads(blob)
         except (json.JSONDecodeError, TypeError):
             continue
+
+    # دمج القاعدة الفعلية (المصدر الحقيقي) — يفوق السجل دائماً في العرض
+    for tf, stats in (db_stats or {}).items():
+        rec = out["timeframes"].setdefault(tf, {})
+        rec["db_rows"] = stats.get("rows", 0)
+        rec["db_last_ts"] = stats.get("last_ts", "")
+        rec.setdefault("updated_at", rec["db_last_ts"])
+
     out["updated_at"] = max(
         (rec.get("updated_at", "") for rec in out["timeframes"].values()),
         default="",
     )
     return out
+
+
+async def db_ohlcv_stats(data_store, symbol: str) -> dict[str, dict]:
+    """T15.6: صفوف وآخر شمعة لكل فريم من القاعدة الفعلية (قراءة فقط)."""
+    stats: dict[str, dict] = {}
+    try:
+        con = data_store._conn
+        rows = con.execute(
+            "SELECT timeframe, COUNT(*) AS n, MAX(timestamp) AS last_ts "
+            "FROM ohlcv WHERE symbol=? GROUP BY timeframe",
+            [symbol.upper()],
+        ).fetchall()
+        for tf, n, last_ts in rows:
+            stats[tf] = {"rows": int(n), "last_ts": str(last_ts)}
+    except Exception:
+        pass
+    return stats
 
 
 async def _set_progress(
@@ -386,8 +419,12 @@ class BackfillRunner:
     async def progress(self, symbol: str) -> dict[str, Any]:
         symbol = symbol.upper()
         prog = await _get_progress(self.redis, symbol) or {}
-        status = await registry_status(self.redis, symbol)
-        prog.setdefault("registry", status["timeframes"])
+        # T15.6: دمج إحصاء القاعدة الفعلية (صفوف/آخر شمعة لكل فريم)
+        db_stats = await db_ohlcv_stats(self.data_store, symbol)
+        status = await registry_status(self.redis, symbol, db_stats=db_stats)
+        prog["db_timeframes"] = db_stats
+        prog["db_total_rows"] = sum(v["rows"] for v in db_stats.values())
+        prog["registry"] = status["timeframes"]
         task = self._tasks.get(symbol)
         prog["task_running"] = bool(task and not task.done())
         return prog

@@ -9,7 +9,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from shared.constants import ServiceName, TradingMode
+from shared.constants import REDIS_KEY_PREFIX, ServiceName, TradingMode
 from shared.models import SystemHealth
 from shared.redis_client import RedisClient
 
@@ -105,7 +105,20 @@ async def get_mode(
         pass
 
     auto_trade = await redis.cache_get("system:auto_trade")
-    return {"mode": mode, "auto_trade": bool(auto_trade) if auto_trade is not None else True}
+
+    # T15.7: المتبقي قبل انسحاب وضع الجلسة تلقائياً (session:state TTL يوم)
+    session_ttl = None
+    try:
+        ttl = await redis.r.ttl(f"{REDIS_KEY_PREFIX}session:state")
+        session_ttl = int(ttl) if ttl and ttl > 0 else None
+    except Exception:
+        session_ttl = None
+
+    return {
+        "mode": mode,
+        "auto_trade": bool(auto_trade) if auto_trade is not None else True,
+        "session_ttl_sec": session_ttl,
+    }
 
 
 @router.post("/mode", response_model=ModeResponse)

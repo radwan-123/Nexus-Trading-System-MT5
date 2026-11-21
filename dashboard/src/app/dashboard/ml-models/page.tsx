@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import {
+  Activity,
   Cpu,
   RefreshCw,
   TrendingUp,
@@ -166,7 +167,17 @@ function SignalRow({
   );
 }
 
+function useBacktestState() {
+  const [bt, setBt] = useState<any>(null);
+  useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000'}/api/ml/traders/economic-backtest`)
+      .then(r => r.json()).then(d => setBt(d)).catch(() => {});
+  }, []);
+  return { bt, setBt };
+}
+
 export default function MLModelsPage() {
+  const { bt, setBt } = useBacktestState();
   const [status, setStatus] = useState<TraderStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [training, setTraining] = useState(false);
@@ -327,6 +338,71 @@ export default function MLModelsPage() {
                 </div>
               </div>
             </div>
+          </div>
+
+
+          {/* T15.5: Backtest اقتصادي — PF بمنطق SL/TP فعلي + تكاليف */}
+          <div className="rounded-xl border border-neon-gold/30 bg-neon-gold/5 p-3 mb-3">
+            <div className="flex items-center gap-2 mb-2">
+              <Activity className="h-3.5 w-3.5 text-neon-gold" />
+              <span className="text-[11px] font-mono font-semibold text-text-secondary">Economic Backtest — PF على SL/TP فعلي بعد التكاليف</span>
+              <button
+                onClick={async () => {
+                  setBt({ status: 'started', running: true });
+                  try {
+                    await fetch(`${API}/api/ml/traders/economic-backtest`, { method: 'POST' });
+                    const poll = setInterval(async () => {
+                      const r = await fetch(`${API}/api/ml/traders/economic-backtest`).then(x => x.json()).catch(() => null);
+                      if (r && !r.running) { clearInterval(poll); setBt(r); }
+                      else if (r) setBt(r);
+                    }, 15000);
+                  } catch { setBt({ status: 'error', running: false }); }
+                }}
+                disabled={bt?.running}
+                className="ml-auto px-2.5 py-1 rounded border border-neon-gold/40 text-[10px] font-mono font-bold text-neon-gold hover:bg-neon-gold/10 disabled:opacity-50"
+              >
+                {bt?.running ? '⏳ جارٍ (عدة دقائق)...' : '▶ Run Backtest'}
+              </button>
+            </div>
+            {bt?.status === 'ok' && bt?.result?.thresholds ? (
+              <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-[11px] font-mono">
+                {Object.entries(bt.result.thresholds as Record<string, Record<string, number>>).slice(-1).map(([th, m]) => (
+                  <>
+                    <div key="pf" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">PF (th={th})</div>
+                      <div className={m.profit_factor >= 1.15 ? 'text-neon-green font-bold' : 'text-neon-red font-bold'}>{Number(m.profit_factor ?? 0).toFixed(2)}</div>
+                    </div>
+                    <div key="wr" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">Win Rate</div>
+                      <div className="text-text-primary">{Number(m.win_rate ?? 0).toFixed(1)}%</div>
+                    </div>
+                    <div key="tr" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">Trades</div>
+                      <div className="text-text-primary">{m.trades ?? 0}</div>
+                    </div>
+                    <div key="ex" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">Expectancy</div>
+                      <div className={Number(m.expectancy ?? 0) >= 0 ? 'text-neon-green' : 'text-neon-red'}>${Number(m.expectancy ?? 0).toFixed(2)}</div>
+                    </div>
+                    <div key="dd" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">MaxDD</div>
+                      <div className="text-neon-red">${Number(m.max_drawdown ?? 0).toFixed(0)}</div>
+                    </div>
+                    <div key="tot" className="rounded bg-bg-primary/50 p-2">
+                      <div className="text-text-muted">Total P&L</div>
+                      <div className={Number(m.total_pnl ?? 0) >= 0 ? 'text-neon-green' : 'text-neon-red'}>${Number(m.total_pnl ?? 0).toFixed(0)}</div>
+                    </div>
+                  </>
+                ))}
+                <div className="col-span-3 md:col-span-6 text-[10px] text-text-muted" dir="auto">
+                  النتيجة من walk-forward خارج العينة على XAUUSD M5 بحاجز الترند (P9) — الحكم الاقتصادي الوحيد المعتمد (PF&gt;1.15 بعد التكاليف). {bt.result.generated_at ? `· آخر تشغيل: ${String(bt.result.generated_at).slice(0, 16).replace('T', ' ')}` : ''}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-text-muted font-mono" dir="auto">
+                {bt?.running ? 'يعمل في الخلفية — النتيجة تظهر تلقائياً عند الانتهاء' : bt?.status === 'never_run' ? 'لم يُشغَّل بعد — اضغط Run (يستغرق عدة دقائق على 100k شمعة)' : bt?.status === 'started' ? 'بدأ الآن — انتظر...' : '—'}
+              </div>
+            )}
           </div>
 
           {/* Recent Signals */}

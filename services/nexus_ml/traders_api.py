@@ -2783,3 +2783,56 @@ async def shutdown_traders() -> None:
         await _redis_pool.aclose()
         _redis_pool = None
         logger.info("Traders Redis pool closed")
+
+
+# ── T15.5: Backtest اقتصادي — تشغيل بالخلفية + قراءة النتيجة ─────────────────
+
+_BT_RUNNING = False
+
+def _bt_result_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "models_store" / "XAUUSD" / "baseline_h60" / "backtest_gated.json"
+
+
+@router.get("/economic-backtest")
+async def economic_backtest_status() -> dict[str, Any]:
+    """آخر نتيجة backtest اقتصادي (PF بمنطق SL/TP فعلي + تكاليف) — لا أرقام وهمية."""
+    path = _bt_result_path()
+    if not path.exists():
+        return {"status": "never_run", "running": _BT_RUNNING,
+                "note": "لم يُشغَّل بعد — اضغط Run ثم انتظر بضع دقائق"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"status": "error", "running": _BT_RUNNING, "note": "نتيجة غير قابلة للقراءة"}
+    return {"status": "ok", "running": _BT_RUNNING, "result": data}
+
+
+@router.post("/economic-backtest")
+async def economic_backtest_run() -> dict[str, Any]:
+    """تشغيل scripts/backtest_strategy.py --gated (PF خارج العينة بعد التكاليف)."""
+    global _BT_RUNNING
+    if _BT_RUNNING:
+        return {"status": "already_running"}
+    _BT_RUNNING = True
+    root = Path(__file__).resolve().parents[2]
+    python = root / ".venv" / "Scripts" / "python.exe"
+    script = root / "scripts" / "backtest_strategy.py"
+
+    async def _run() -> None:
+        global _BT_RUNNING
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                str(python), "-u", str(script),
+                "--symbol", "XAUUSD", "--horizon", "60", "--gated",
+                cwd=str(root),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=900)
+        except Exception:
+            logger.warning("economic_backtest_run_failed", exc_info=True)
+        finally:
+            _BT_RUNNING = False
+
+    asyncio.create_task(_run())
+    return {"status": "started", "note": "النتيجة تظهر بعد دقائق في GET /economic-backtest"}

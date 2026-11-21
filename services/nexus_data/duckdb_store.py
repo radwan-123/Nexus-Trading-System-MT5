@@ -90,27 +90,35 @@ class DataStore:
         await self._recover_stale_wal(db_path)
 
         loop = asyncio.get_running_loop()
-        try:
-            # Single attempt — retries after a hung connect leave orphan threads
-            # holding the DuckDB file lock on Windows.
-            self._conn = await asyncio.wait_for(
-                loop.run_in_executor(_POOL, lambda: duckdb.connect(db_path)),
-                timeout=timeout_s,
-            )
-            await asyncio.wait_for(
-                loop.run_in_executor(_POOL, self._create_schemas),
-                timeout=timeout_s,
-            )
-        except TimeoutError as exc:
-            self.close()
-            raise RuntimeError(
-                f"DuckDB open timed out after {timeout_s}s ({db_path}). "
-                "Kill stray python.exe processes, delete data/nexus.duckdb.wal, "
-                "then restart."
-            ) from exc
-        except Exception:
-            self.close()
-            raise
+        # T15.6b: إعادة محاولة مريحة — إعادة الإقلاع خارج الترتيب (api قبل data)
+        # كانت تقتل nexus-data نهائياً؛ الآن ينتظر تحرر القفل حتى 3 دقائق
+        last_exc: Exception | None = None
+        for attempt in range(1, 13):
+            try:
+                self._conn = await asyncio.wait_for(
+                    loop.run_in_executor(_POOL, lambda: duckdb.connect(db_path)),
+                    timeout=timeout_s,
+                )
+                await asyncio.wait_for(
+                    loop.run_in_executor(_POOL, self._create_schemas),
+                    timeout=timeout_s,
+                )
+                break
+            except (TimeoutError, Exception) as exc:  # noqa: B014 — نلتقط كليهما عمداً
+                last_exc = exc
+                if attempt < 12:
+                    await log.awarning(
+                        "duckdb.connect_retry",
+                        attempt=attempt,
+                        error=str(exc)[:200],
+                    )
+                    await asyncio.sleep(5)
+                else:
+                    raise RuntimeError(
+                        f"DuckDB open failed after {attempt} attempts ({db_path}): {exc}"
+                    ) from exc
+        if self._conn is None and last_exc is not None:
+            raise RuntimeError(f"DuckDB open failed ({db_path})") from last_exc
 
         await log.ainfo("duckdb.tables_ready", path=db_path)
 
@@ -300,10 +308,15 @@ class DataStore:
                         (item.symbol, item.bid, item.ask, item.spread, item.timestamp),
                     )
                 elif isinstance(item, OHLCV):
+                    # T15.6: صراع آمن مع فهرس uq_ohlcv_bar (T1) — إعادة استيراد شمعة
+                    # موجودة تحدّثها بدل إسقاط كل الدفعة بخطأ مكتوم "duckdb insert failed"
                     self._conn.execute(
                         "INSERT INTO ohlcv "
                         "(symbol, timeframe, open, high, low, close, volume, timestamp) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT (symbol, timeframe, timestamp) DO UPDATE SET "
+                        "open = excluded.open, high = excluded.high, "
+                        "low = excluded.low, close = excluded.close, volume = excluded.volume",
                         (
                             item.symbol, item.timeframe, item.open, item.high,
                             item.low, item.close, item.volume, item.timestamp,

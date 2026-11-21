@@ -151,3 +151,12 @@ async def train_ensemble(request: Request):
     """Trigger walk-forward ensemble training."""
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     return await _proxy("POST", "/api/ml/train", body=body)
+
+@router.get("/traders/economic-backtest")
+async def traders_economic_backtest_get():
+    return await _proxy("GET", "/api/traders/economic-backtest")
+
+
+@router.post("/traders/economic-backtest")
+async def traders_economic_backtest_run():
+    return await _proxy("POST", "/api/traders/economic-backtest")

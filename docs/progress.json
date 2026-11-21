@@ -720,7 +720,7 @@
    "id": "P15",
    "title": "مراجعة شاشة المتابعة للتطوير — Dashboard Monitoring Review (2026-11-20)",
    "status": "IN_PROGRESS",
-   "progress": 44,
+   "progress": 33,
    "tasks": [
     {
      "id": "T15.0",
@@ -766,17 +766,20 @@
     {
      "id": "T15.5",
      "title": "ربط Backtest اقتصادي (PF/Equity) بمقاييس صفحة ML بدل خانات 0.00 الفارغة",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "POST/GET /api/ml/traders/economic-backtest (تشغيل backtest_strategy.py --gated بالخلفية) + بطاقة Economic Backtest في صفحة ML تعرض PF/Win/Trades/DD بعد التكاليف"
     },
     {
      "id": "T15.6",
      "title": "إصلاح Data-Import: مزامنة السجل مع القاعدة الفعلية + إظهار خطأ الاستيراد المكتوم 'duckdb insert failed' بدل الصمت",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "insert_batch ON CONFLICT (نهاية الفشل المكتوم) · registry يدمج إحصاء القاعدة الفعلية — تحقق حي: 1,002,217 صف/21 فريماً · اتصالات api read_only صارت ephemeral (نهاية حرب قفل data/api عند إعادة الإقلاع)"
     },
     {
      "id": "T15.7",
      "title": "إشعار انتهاء TTL لوضع الجلسة (بعد 24 ساعة) مع زر إعادة تفعيل من الشاشة",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "/api/system/mode يُرجع session_ttl_sec + الشارة تعرض \"انسحاب الوضع خلال ~N ساعة\""
     },
     {
      "id": "T15.8",

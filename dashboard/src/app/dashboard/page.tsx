@@ -61,10 +61,15 @@ type SubTabId = (typeof SUB_TABS)[number]['id'];
 
 function HonestStatusBanner() {
   const [mode, setMode] = React.useState<string>('');
+  const [ttlH, setTtlH] = React.useState<number | null>(null);
   React.useEffect(() => {
     fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000'}/api/system/mode`)
       .then((r) => r.json())
-      .then((d) => setMode(d?.mode ?? 'paper'))
+      .then((d) => {
+        setMode(d?.mode ?? 'paper');
+        // T15.7: ساعات متبقية قبل انسحاب وضع الجلسة تلقائياً (TTL يوم)
+        setTtlH(d?.session_ttl_sec ? Math.round(d.session_ttl_sec / 3600) : null);
+      })
       .catch(() => setMode('unknown'));
   }, []);
   if (mode === 'live') return null;
@@ -80,6 +85,11 @@ function HonestStatusBanner() {
       <span className="text-[10px] font-mono text-text-muted" dir="auto">
         · التفعيل يتطلب: تجاوز baseline + PF&gt;1.15 خارج العينة + دورة shadow حية ناجحة
       </span>
+      {ttlH != null && (
+        <span className="text-[10px] font-mono text-neon-gold/80" dir="auto">
+          · انسحاب الوضع خلال ~{ttlH} ساعة (TTL)
+        </span>
+      )}
     </div>
   );
 }
