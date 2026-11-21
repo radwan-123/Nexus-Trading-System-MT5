@@ -54,8 +54,20 @@ def load_mt5_csv(path: str | Path) -> list[CalendarEvent]:
     if not p.exists():
         return []
     events: list[CalendarEvent] = []
+    # EA يكتب أسماء أحداث بترميز Windows — نحمل بتسامح (utf-8 ثم cp1252 ثم latin-1)
+    import io as _io
+    raw = p.read_bytes()
+    text = None
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        text = raw.decode("utf-8", errors="replace")
     try:
-        with p.open("r", encoding="utf-8-sig", newline="") as f:
+        with _io.StringIO(text, newline="") as f:
             for row in csv.DictReader(f):
                 ts = _parse_ts(row.get("time_utc", ""))
                 if ts is None:
