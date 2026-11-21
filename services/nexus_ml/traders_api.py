@@ -1692,50 +1692,65 @@ def _load_dataset_training_data(symbol: str, timeframe: str,
     """T7: قراءة التدريب من جدول training_dataset (T6) — المسار الموحد.
 
     يعيد (X, y, ohlcv, feature_names, sample_weight, timestamps) أو None.
+    T16-fix: قفل DuckDB (nexus-data كاتب) يعيد LOCKED وليس None — التدريب
+    يُؤجَّل بدل السقوط الصامت إلى Redis (4,835 عينة قديمة كانت تستبدل
+    النموذج المهيّأ على الـdataset الموحد).
     """
     import duckdb
     from pathlib import Path as _Path
     db_path = os.getenv("NEXUS_DATASET_DB", str(_Path(__file__).resolve().parents[2] / "data" / "nexus.duckdb"))
-    try:
-        con = duckdb.connect(db_path, read_only=True)
-        tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
-        if "training_dataset" not in tables:
+    last_err: Exception | None = None
+    # محاولات متتالية — القفل يزول عادةً بعد إعادة تشغيل الكاتب، وإن بقي نتخطى التدريب
+    for attempt in range(3):
+        try:
+            con = duckdb.connect(db_path, read_only=True)
+            tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+            if "training_dataset" not in tables:
+                con.close()
+                return None
+            if dataset_id:
+                row = con.execute(
+                    "SELECT dataset_id FROM training_dataset WHERE dataset_id=? LIMIT 1", [dataset_id]
+                ).fetchone()
+            else:
+                row = con.execute(
+                    """SELECT dataset_id FROM training_dataset
+                       WHERE feature_schema_hash IS NOT NULL
+                       ORDER BY created_at DESC LIMIT 1"""
+                ).fetchone()
+            if row is None:
+                con.close()
+                return None
+            ds_id = row[0]
+            df = con.execute(
+                f"""SELECT * FROM training_dataset WHERE dataset_id='{ds_id}' ORDER BY timestamp"""
+            ).df()
             con.close()
+            if df.empty:
+                return None
+            fcols = [c for c in df.columns if c.startswith("f_")]
+            feat_names = [c[2:] for c in fcols]
+            X = df[fcols].to_numpy(dtype=np.float64)
+            y = df["y"].to_numpy(dtype=np.int64)
+            ohlcv = df[["o_open", "o_high", "o_low", "o_close", "o_volume"]].to_numpy(dtype=np.float64)
+            sw = df["sample_weight"].to_numpy(dtype=np.float64)
+            ts = df["timestamp"].astype("int64").to_numpy(dtype="datetime64[s]")
+            logger.info(
+                "training_source=dataset dataset_id=%s rows=%d", ds_id, len(X),
+            )
+            return X, y, ohlcv, feat_names, sw, ts
+        except duckdb.Error as e:
+            last_err = e
+            time.sleep(4)
+            continue
+        except Exception:
+            logger.warning("dataset training load failed — no Redis fallback for retrain", exc_info=True)
             return None
-        if dataset_id:
-            row = con.execute(
-                "SELECT dataset_id FROM training_dataset WHERE dataset_id=? LIMIT 1", [dataset_id]
-            ).fetchone()
-        else:
-            row = con.execute(
-                """SELECT dataset_id FROM training_dataset
-                   WHERE feature_schema_hash IS NOT NULL
-                   ORDER BY created_at DESC LIMIT 1"""
-            ).fetchone()
-        if row is None:
-            con.close()
-            return None
-        ds_id = row[0]
-        df = con.execute(
-            f"""SELECT * FROM training_dataset WHERE dataset_id='{ds_id}' ORDER BY timestamp"""
-        ).df()
-        con.close()
-        if df.empty:
-            return None
-        fcols = [c for c in df.columns if c.startswith("f_")]
-        feat_names = [c[2:] for c in fcols]
-        X = df[fcols].to_numpy(dtype=np.float64)
-        y = df["y"].to_numpy(dtype=np.int64)
-        ohlcv = df[["o_open", "o_high", "o_low", "o_close", "o_volume"]].to_numpy(dtype=np.float64)
-        sw = df["sample_weight"].to_numpy(dtype=np.float64)
-        ts = df["timestamp"].astype("int64").to_numpy(dtype="datetime64[s]")
-        logger.info(
-            "training_source=dataset dataset_id=%s rows=%d", ds_id, len(X),
-        )
-        return X, y, ohlcv, feat_names, sw, ts
-    except Exception:
-        logger.warning("dataset training load failed — falling back to Redis", exc_info=True)
-        return None
+    logger.warning(
+        "dataset training load LOCKED after retries — retrain postponed (no Redis fallback). err=%s",
+        last_err,
+    )
+    return "LOCKED"
 
 
 async def _fetch_training_data(
@@ -1762,6 +1777,11 @@ async def _fetch_training_data(
             timeframes[0] if timeframes else "M5",
             wanted_ds,
         )
+        if ds_data == "LOCKED":
+            logger.warning(
+                "training_dataset locked by DuckDB writer — retrain SKIPPED (would train on stale Redis data)"
+            )
+            return None
         if ds_data is not None and os.getenv("NEXUS_TRAIN_FORCE_REDIS", "0") != "1":
             X, y, ohlcv, feature_names, sample_weight, _ts = ds_data
             return X, y, ohlcv, feature_names, sample_weight

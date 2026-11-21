@@ -151,7 +151,7 @@ def _log_err(msg: str) -> None:
     _log(msg, style="\033[31m")
 
 
-def _wait_for_http_ok(url: str, *, timeout_s: float = 120.0, interval_s: float = 0.4) -> bool:
+def _wait_for_http_ok(url: str, *, timeout_s: float = 300.0, interval_s: float = 0.4) -> bool:
     """Return True once ``url`` responds with HTTP 200 (used to gate DuckDB startup)."""
     deadline = time.time() + timeout_s
     while time.time() < deadline:

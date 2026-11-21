@@ -466,14 +466,18 @@ async def lifespan(app: FastAPI):
         raise
     await log.ainfo("startup.duckdb_ready")
 
-    # P16.5: economic_events — مزامنة أولية فورية ثم دورية (ملف تقويم MT5)
-    try:
-        eco_stats = economic_store.sync_from_csv(data_store._conn)
-        await log.ainfo("startup.economic_events", **eco_stats)
-        eco_task = asyncio.create_task(_economic_events_loop())
-        _streaming_tasks.append(eco_task)
-    except Exception:
-        await log.aexception("startup.economic_events_failed")
+    # P16.5-fix: المزامنة الأولية في الخلفية — كانت تُبطئ الإقلاع (44 ثانية
+    # عند 12,613 صف) فتُنبه بوابة صحة run.py. الحلقة الدورية تزامن كل 5 دقائق.
+    async def _initial_economic_sync() -> None:
+        try:
+            eco_stats = economic_store.sync_from_csv(data_store._conn)
+            await log.ainfo("startup.economic_events", **eco_stats)
+        except Exception:
+            await log.aexception("startup.economic_events_failed")
+    eco_task = asyncio.create_task(_initial_economic_sync())
+    _streaming_tasks.append(eco_task)
+    eco_loop_task = asyncio.create_task(_economic_events_loop())
+    _streaming_tasks.append(eco_loop_task)
 
     # 3. Broker feeds in background so /health responds while MT5 connects
     async def _start_broker_feeds() -> None:
