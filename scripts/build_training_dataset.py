@@ -99,7 +99,9 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
     df = df.reset_index(drop=True)
 
     feats = calculate_all(df.copy())
-    missing = [c for c in feature_names if c not in feats.columns]
+    # الميزات المضافة لاحقاً (سبريد/تقويم) تُحسب أسفل — لا تُدرج في هذا الفحص
+    later_added = {"spread_real", "eco_min_to_next_high", "eco_surprise_last24h", "eco_events_24h_back"}
+    missing = [c for c in feature_names if c not in feats.columns and c not in later_added]
     if missing:
         raise SystemExit(f"محرك الإنتاج ينقصه أعمدة: {missing}")
 
@@ -118,7 +120,7 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
                             for i in range(len(close) - horizon)]
         feats["label"] = label
 
-    data = feats.dropna(subset=["label"] + feature_names).reset_index(drop=True)
+    data = feats.dropna(subset=["label"] + [c for c in feature_names if c not in later_added]).reset_index(drop=True)
     data = data[data["label"] >= 0].reset_index(drop=True)
 
     # T-edge: ميزة السبريد الحقيقي (من تِكات الوسيط عبر spread_by_minute)
@@ -140,7 +142,8 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
             ).drop(columns=["minute", "key_0"], errors="ignore")
             # السبريد متاح فقط من 2026-01-28 — نبني الـdataset على نطاق السبريد لعدالة التدريب
             data = data.dropna(subset=["spread_real"]).reset_index(drop=True)
-            feature_names = list(feature_names) + ["spread_real"]
+            if "spread_real" not in feature_names:
+                feature_names = list(feature_names) + ["spread_real"]
         except duckdb.CatalogException:
             raise SystemExit("--with-spread: جدول spread_by_minute غير موجود")
 
@@ -148,9 +151,8 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
     if with_economic:
         eco = economic_features(db_path, data["timestamp"])
         data = pd.concat([data.reset_index(drop=True), eco.reset_index(drop=True)], axis=1)
-        feature_names = list(feature_names) + [
-            "eco_min_to_next_high", "eco_surprise_last24h", "eco_events_24h_back",
-        ]
+        eco_names = ["eco_min_to_next_high", "eco_surprise_last24h", "eco_events_24h_back"]
+        feature_names = list(feature_names) + [n for n in eco_names if n not in feature_names]
 
     return data
 
@@ -165,8 +167,8 @@ def economic_features(db_path: str, timestamps: pd.Series) -> pd.DataFrame:
     con = duckdb.connect(db_path, read_only=True)
     try:
         ev = con.execute(
-            "SELECT time_utc, importance, actual, forecast FROM economic_events "
-            "WHERE importance IN ('high','medium') ORDER BY time_utc"
+            "SELECT time_utc, lower(importance) AS importance, actual, forecast FROM economic_events "
+            "WHERE lower(importance) IN ('high','moderate') ORDER BY time_utc"
         ).df()
     finally:
         con.close()
@@ -330,6 +332,14 @@ def main() -> None:
 
     names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
     feature_names = json.loads(names_path.read_text(encoding="utf-8"))
+    # إصلاح: الميزات المضافة (سبريد/تقويم) يجب أن تدخل البصمة والقائمة قبل التخزين —
+    # كانت تُضاف محلياً داخل build_dataset فقط فلم تُخزَّن قط ولا تغيّر dataset_id
+    if args.with_spread and "spread_real" not in feature_names:
+        feature_names.append("spread_real")
+    if args.with_economic:
+        for n in ("eco_min_to_next_high", "eco_surprise_last24h", "eco_events_24h_back"):
+            if n not in feature_names:
+                feature_names.append(n)
     fhash = feature_schema_hash(args.symbol, feature_names)
 
     data = build_dataset(args.symbol, args.timeframe, args.db, feature_names,

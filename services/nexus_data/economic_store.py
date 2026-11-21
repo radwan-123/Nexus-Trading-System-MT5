@@ -43,11 +43,35 @@ CREATE TABLE IF NOT EXISTS economic_events (
 _DDL_READY = False
 
 
+def _mt5_common_path() -> Path:
+    """المسار الحقيقي الذي يكتبه EA على MT5 (FILE_COMMON — مشترك بين التيرمنالات)."""
+    return (Path(os.environ.get("APPDATA", "")) /
+            "MetaQuotes" / "Terminal" / "Common" / "Files" / "nexus_economic_events.csv")
+
+
 def csv_path() -> Path:
+    """أحدث مصدر: MT5 Common (إن وُجد وأحدث) وإلا نسخة المشروع.
+
+    ونسخة المشروع تُحدَّث من الأحدث دائماً (تدقيق/إعادة بناء قابلة للإعادة).
+    """
     custom = os.getenv("NEXUS_ECONOMIC_CSV")
     if custom:
         return Path(custom)
-    return Path(__file__).resolve().parents[2] / "data" / "economic" / "nexus_economic_events.csv"
+    project = Path(__file__).resolve().parents[2] / "data" / "economic" / "nexus_economic_events.csv"
+    try:
+        common = _mt5_common_path()
+        if common.exists():
+            if not project.exists() or common.stat().st_mtime > project.stat().st_mtime:
+                project.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    data = common.read_bytes()
+                    project.write_bytes(data)
+                except OSError:
+                    pass
+                return common
+    except Exception:
+        pass
+    return project
 
 
 def _num(raw: str | None) -> float | None:
@@ -85,7 +109,19 @@ def load_csv_rows(path: Path) -> list[tuple]:
     if not path.exists():
         return []
     out: list[tuple] = []
-    with path.open("r", encoding="utf-8-sig", newline="") as f:
+    # EA يكتب أسماء الأحداث بترميز Windows للرموز الخاصة — نحمل بتسامح
+    raw = path.read_bytes()
+    text = None
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        text = raw.decode("utf-8", errors="replace")
+    import io as _io
+    with _io.StringIO(text, newline="") as f:
         for row in csv.DictReader(f):
             ts_utc = _ts(row.get("time_utc"))
             if ts_utc is None or not row.get("event_id"):
