@@ -28,6 +28,7 @@ from .duckdb_store import DataStore
 from .backfill import BackfillRunner
 from .redis_cache import TickCache
 from .mt5_connector import MT5Connector
+from . import economic_store
 from .ibkr_connector import IBKRConnector
 from .ccxt_connector import CCXTConnector
 
@@ -425,6 +426,30 @@ async def _ohlcv_publisher() -> None:
 
 # ── Lifespan ─────────────────────────────────────────────────────────────────
 
+async def _economic_events_loop() -> None:
+    """P16.5: مزامنة economic_events من ملف تقويم MT5 كل 5 دقائق."""
+    from datetime import datetime, timezone
+    last_sync = ""
+    while True:
+        try:
+            if data_store.is_open:
+                stats = economic_store.sync_from_csv(data_store._conn)
+                if stats["synced_at"] != last_sync:
+                    last_sync = stats["synced_at"]
+                    await log.ainfo(
+                        "economic_events_synced",
+                        csv_rows=stats["csv_rows"],
+                        table_rows=stats["table_rows"],
+                        last_event=stats["last_event_utc"],
+                    )
+            await asyncio.sleep(300)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await log.aexception("economic_events_sync_failed", error=str(exc))
+            await asyncio.sleep(300)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await log.ainfo("startup.begin")
@@ -440,6 +465,15 @@ async def lifespan(app: FastAPI):
         await log.aexception("startup.duckdb_failed")
         raise
     await log.ainfo("startup.duckdb_ready")
+
+    # P16.5: economic_events — مزامنة أولية فورية ثم دورية (ملف تقويم MT5)
+    try:
+        eco_stats = economic_store.sync_from_csv(data_store._conn)
+        await log.ainfo("startup.economic_events", **eco_stats)
+        eco_task = asyncio.create_task(_economic_events_loop())
+        _streaming_tasks.append(eco_task)
+    except Exception:
+        await log.aexception("startup.economic_events_failed")
 
     # 3. Broker feeds in background so /health responds while MT5 connects
     async def _start_broker_feeds() -> None:
@@ -542,6 +576,38 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+
+
+# ── P16.5: economic events (تقويم MT5 في القاعدة) ───────────────────────────
+
+@app.get("/api/data/economic/events")
+async def economic_events(
+    hours_back: int = 720,
+    limit: int = 200,
+) -> list[dict]:
+    """آخر الأحداث الاقتصادية المخزّنة (بعد وقت محدد بالساعات حتى الآن)."""
+    import datetime as _dt
+    since = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=hours_back)
+    rows = data_store._conn.execute(
+        "SELECT event_id, event_name, currency, importance, time_utc, "
+        "actual, forecast, previous, source FROM economic_events "
+        "WHERE time_utc >= ? ORDER BY time_utc DESC LIMIT ?",
+        [since, limit],
+    ).fetchall()
+    cols = ["event_id", "event_name", "currency", "importance", "time_utc",
+            "actual", "forecast", "previous", "source"]
+    return [dict(zip(cols, r)) for r in rows]
+
+
+@app.get("/api/data/economic/stats")
+async def economic_stats() -> dict:
+    stats = data_store._conn.execute(
+        "SELECT COUNT(*) AS n, MIN(time_utc) AS first, MAX(time_utc) AS last "
+        "FROM economic_events"
+    ).fetchone()
+    return {"rows": int(stats[0]), "first": str(stats[1]), "last": str(stats[2])}
 
 
 # ── Health ───────────────────────────────────────────────────────────────────

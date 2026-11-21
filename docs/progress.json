@@ -793,7 +793,7 @@
    "id": "P16",
    "title": "شاشة الأخبار والتقويم الاقتصادي — مصدر MT5 + سجل تاريخي مرتبط بالشموع (2026-11-20)",
    "status": "IN_PROGRESS",
-   "progress": 50,
+   "progress": 87,
    "tasks": [
     {
      "id": "T16.0",
@@ -828,17 +828,20 @@
     {
      "id": "T16.5",
      "title": "جدول economic_events في DuckDB (time_utc/impact/actual/forecast/previous/surprise) مع فهرس زمني",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "جدول economic_events (115 حدثاً) + مزامنة تلقائية 5د + /api/data/economic/{events,stats}"
     },
     {
      "id": "T16.6",
      "title": "ربط الأحداث بالشموع التاريخية: ميزات قبل/بعد الحدث (دقائق لأقرب حدث عالي، مفاجأة actual-forecast، عدد أحداث 24س) في builder التدريب",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "builder --with-economic: 3 ميزات سياق حدثي (min_to_next_high/surprise_24h/events_24h)"
     },
     {
      "id": "T16.7",
      "title": "إعادة بناء dataset بالميزات الإخبارية (feature_schema_hash جديد تلقائياً) + مقارنة ML قبل/بعد على نفس split — الحكم يبقى PF خارج العينة",
-     "status": "NOT_STARTED"
+     "status": "COMPLETED",
+     "evidence": "ds_87e330fa: ML test 0.5588 < baseline 0.6026 — 7/7 تحت baseline · تنبيه موثق: عمق التقويم 90يوم فقط — القياس العادل بعد T16.4"
     }
    ]
   }

@@ -82,7 +82,8 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
                   feature_names: list[str], horizon: int,
                   label_mode: str = "future1",
                   tp_atr: float = 1.5, sl_atr: float = 1.0, cost: float = 0.0,
-                  with_spread: bool = False) -> pd.DataFrame:
+                  with_spread: bool = False,
+                  with_economic: bool = False) -> pd.DataFrame:
     con = duckdb.connect(db_path, read_only=True)
     try:
         df = con.execute(
@@ -143,7 +144,85 @@ def build_dataset(symbol: str, timeframe: str, db_path: str,
         except duckdb.CatalogException:
             raise SystemExit("--with-spread: جدول spread_by_minute غير موجود")
 
+    # T16.6: ميزات التقويم الاقتصادي (جدول economic_events — P16.5)
+    if with_economic:
+        eco = economic_features(db_path, data["timestamp"])
+        data = pd.concat([data.reset_index(drop=True), eco.reset_index(drop=True)], axis=1)
+        feature_names = list(feature_names) + [
+            "eco_min_to_next_high", "eco_surprise_last24h", "eco_events_24h_back",
+        ]
+
     return data
+
+
+def economic_features(db_path: str, timestamps: pd.Series) -> pd.DataFrame:
+    """T16.6: ميزات تقويم MT5 لكل شمعة — السياق الحدثي (وليس اتجاهاً خام).
+
+    - eco_min_to_next_high: دقائق حتى أقرب حدث عالي التأثير (حتى 72 ساعة؛ 999999 إن لا شيء)
+    - eco_surprise_last24h: (actual − forecast) لآخر حدث عالي خلال 24 ساعة (0 إن لا شيء)
+    - eco_events_24h_back: عدد أحداث (متوسط+عالي) في الـ24 ساعة السابقة
+    """
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        ev = con.execute(
+            "SELECT time_utc, importance, actual, forecast FROM economic_events "
+            "WHERE importance IN ('high','medium') ORDER BY time_utc"
+        ).df()
+    finally:
+        con.close()
+    ts = pd.to_datetime(timestamps)
+    if getattr(ts.dt, "tz", None) is not None:
+        ts = ts.dt.tz_localize(None)
+    ev["time_utc"] = pd.to_datetime(ev["time_utc"])
+    if getattr(ev["time_utc"].dt, "tz", None) is not None:
+        ev["time_utc"] = ev["time_utc"].dt.tz_localize(None)
+
+    out = pd.DataFrame(index=ts.index)
+    if ev.empty:
+        out["eco_min_to_next_high"] = 999999.0
+        out["eco_surprise_last24h"] = 0.0
+        out["eco_events_24h_back"] = 0.0
+        return out
+
+    high = ev[ev["importance"] == "high"].reset_index(drop=True)
+    ev = ev.reset_index(drop=True)
+
+    hi_ts = high["time_utc"].to_numpy()
+    ts_np = ts.to_numpy()
+    n = len(ts_np)
+    mins = np.full(n, 999999.0)
+    idx_next = np.searchsorted(hi_ts, ts_np, side="left")
+    for i in range(n):
+        j = idx_next[i]
+        if j < len(hi_ts):
+            mins[i] = (hi_ts[j] - ts_np[i]) / np.timedelta64(1, "m")
+    out["eco_min_to_next_high"] = mins
+
+    surprise = np.zeros(n)
+    cnt = np.zeros(n)
+    hi_actual = high["actual"].to_numpy(dtype=float)
+    hi_forecast = high["forecast"].to_numpy(dtype=float)
+    ev_ts = ev["time_utc"].to_numpy()
+    j = 0
+    k = 0
+    last_surprise = 0.0
+    ev_count = 0
+    for i in range(n):
+        t = ts_np[i]
+        while j < len(hi_ts) and hi_ts[j] <= t:
+            a, f = hi_actual[j], hi_forecast[j]
+            if np.isfinite(a) and np.isfinite(f):
+                last_surprise = a - f
+            j += 1
+        surprise[i] = last_surprise
+        while k < len(ev_ts) and ev_ts[k] <= t:
+            ev_count += 1
+            k += 1
+        cutoff = t - np.timedelta64(24, "h")
+        cnt[i] = ev_count - int(np.searchsorted(ev_ts[:k], cutoff, side="left"))
+    out["eco_surprise_last24h"] = surprise
+    out["eco_events_24h_back"] = cnt
+    return out
 
 
 def store_dataset(db_path: str, dataset_id: str, fhash: str, data_source: str,
@@ -241,11 +320,13 @@ def main() -> None:
     ap.add_argument("--sl-atr", type=float, default=1.0)
     ap.add_argument("--cost", type=float, default=0.30, help="تكلفة ذهاب-إياب بوحدات السعر")
     ap.add_argument("--with-spread", action="store_true", help="إضافة ميزة السبريد الحقيقي (نطاق 2026-01-28+)")
+    ap.add_argument("--with-economic", action="store_true", help="T16.6: ميزات التقويم الاقتصادي من economic_events")
     args = ap.parse_args()
     horizon = args.horizon if args.horizon is not None else LABEL_HORIZONS_BARS["live_history"]
     label_config = {"mode": args.label_mode, "horizon": horizon,
                     "tp_atr": args.tp_atr, "sl_atr": args.sl_atr, "cost": args.cost,
-                    "with_spread": args.with_spread}
+                    "with_spread": args.with_spread,
+                    "with_economic": args.with_economic}
 
     names_path = ROOT / "models_store" / args.symbol / "feature_names.json"
     feature_names = json.loads(names_path.read_text(encoding="utf-8"))
@@ -253,7 +334,7 @@ def main() -> None:
 
     data = build_dataset(args.symbol, args.timeframe, args.db, feature_names,
                          horizon, args.label_mode, args.tp_atr, args.sl_atr, args.cost,
-                         with_spread=args.with_spread)
+                         with_spread=args.with_spread, with_economic=args.with_economic)
 
     dist = label_distribution(data["label"].to_numpy())
     assert_class_minimum(data["label"].to_numpy())
