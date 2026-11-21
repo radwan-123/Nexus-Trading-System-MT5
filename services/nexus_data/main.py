@@ -570,6 +570,10 @@ async def health_check() -> dict[str, Any]:
         "redis": redis_ok,
         "duckdb": data_store.is_open,
         "mt5": mt5_ok,
+        # T15.8: عدادات الانقطاع للشاشة
+        "mt5_disconnects": mt5.disconnect_count,
+        "mt5_last_disconnect": mt5.last_disconnect_ts or None,
+        "mt5_last_recovered": mt5.last_recovered_ts or None,
         "ibkr": ibkr.connected,
         "ccxt": ccxt_conn.connected,
     }

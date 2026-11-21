@@ -719,8 +719,8 @@
   {
    "id": "P15",
    "title": "مراجعة شاشة المتابعة للتطوير — Dashboard Monitoring Review (2026-11-20)",
-   "status": "IN_PROGRESS",
-   "progress": 88,
+   "status": "COMPLETED",
+   "progress": 100,
    "tasks": [
     {
      "id": "T15.0",
@@ -784,8 +784,8 @@
     {
      "id": "T15.8",
      "title": "إنذار مرئي عند انقطاع MT5 worker + عداد إعادة الاتصال في الشاشة الرئيسية",
-     "status": "IN_PROGRESS",
-     "evidence": "الجزء الخلفي مُصلَح: حلقة إعادة الاتصال كانت تشترط mt5.connected (شرط مستحيل) — أُزلت المنطق الخاطئ والاتصال عاد تلقائياً (mt5:true) — يتبقى الإنذار المرئي في الواجهة"
+     "status": "COMPLETED",
+     "evidence": "خلفي: إصلاح شرط إعادة الاتصال المستحيل + عدادات disconnect_count/last_disconnect/last_recovered في /health · مرئي: MT5StatusBadge في رأس الشاشة (متصل/منقطع-إعادة تلقائية + عدد الانقطاعات + تاريخ آخر استرداد)"
     }
    ]
   },

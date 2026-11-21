@@ -158,6 +158,10 @@ class MT5Connector:
         self._server: str = ""
         self._path: str = ""
         self._reconnect_attempts: int = 0
+        # T15.8: تتبّع الانقطاع للشاشة — عدد الانقطاعات/آخر انقطاع/آخر استرداد
+        self.disconnect_count: int = 0
+        self.last_disconnect_ts: str = ""
+        self.last_recovered_ts: str = ""
 
     @property
     def connected(self) -> bool:
@@ -181,8 +185,15 @@ class MT5Connector:
                 "server": self._server,
                 "path": self._path,
             })
+            if self.last_disconnect_ts and self._connected is False:
+                from datetime import datetime, timezone
+                self.last_recovered_ts = datetime.now(timezone.utc).isoformat()
+            was_disconnected = not self._connected
             self._connected = True
             self._reconnect_attempts = 0
+            if was_disconnected and self.last_disconnect_ts:
+                from datetime import datetime, timezone
+                self.last_recovered_ts = datetime.now(timezone.utc).isoformat()
             await log.ainfo(
                 "mt5.connected_isolated",
                 login=self._login,
@@ -231,9 +242,15 @@ class MT5Connector:
         await log.aerror("mt5.reconnect_exhausted")
         return False
 
+    def _mark_disconnected(self) -> None:
+        from datetime import datetime, timezone
+        self._connected = False
+        self.disconnect_count += 1
+        self.last_disconnect_ts = datetime.now(timezone.utc).isoformat()
+
     async def disconnect(self) -> None:
         if ISOLATED_MT5:
-            self._connected = False
+            self._mark_disconnected()
             await log.ainfo("mt5.disconnected_isolated")
             return
         if mt5 is not None and self._connected:

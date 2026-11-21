@@ -94,6 +94,37 @@ function HonestStatusBanner() {
   );
 }
 
+function MT5StatusBadge() {
+  const [st, setSt] = React.useState<{ mt5: boolean; disconnects: number; lastRecovered: string | null } | null>(null);
+  React.useEffect(() => {
+    const load = () => {
+      fetch(`${process.env.NEXT_PUBLIC_DATA_URL || 'http://localhost:9001'}/health`)
+        .then((r) => r.json())
+        .then((d) => setSt({ mt5: !!d.mt5, disconnects: d.mt5_disconnects ?? 0, lastRecovered: d.mt5_last_recovered ?? null }))
+        .catch(() => setSt(null));
+    };
+    load();
+    const id = setInterval(load, 10_000);
+    return () => clearInterval(id);
+  }, []);
+  if (!st) return null;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold border',
+        st.mt5
+          ? 'border-neon-green/30 text-neon-green bg-neon-green/5'
+          : 'border-neon-red/40 text-neon-red bg-neon-red/10 animate-neon-pulse',
+      )}
+      title={st.lastRecovered ? `آخر استرداد: ${st.lastRecovered}` : undefined}
+    >
+      <span className={cn('h-1.5 w-1.5 rounded-full', st.mt5 ? 'bg-neon-green' : 'bg-neon-red animate-pulse')} />
+      MT5 {st.mt5 ? 'متصل' : 'منقطع — إعادة تلقائية'}
+      {st.disconnects > 0 && <span className="text-text-muted font-normal">· انقطاعات: {st.disconnects}</span>}
+    </span>
+  );
+}
+
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<SubTabId>('overview');
 
@@ -125,6 +156,7 @@ export default function DashboardPage() {
 
         {/* Inline trade controls — visible en todas las tabs */}
         <div className="flex items-center gap-2 shrink-0">
+          <MT5StatusBadge />
           <ScalpingModeToggle />
           <AutoTradeToggle compact />
           <KillSwitch compact />
