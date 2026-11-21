@@ -822,8 +822,8 @@
     {
      "id": "T16.4",
      "title": "استيراد تاريخي أوسع: إعادة ضبط EA على MT5 (InpDaysBack≥365 · InpCurrencies=USD,EUR,GBP,JPY,CHF,AUD,CAD,NZD) — يحتاج إجراء من صاحب المشروع على المنصة",
-     "status": "NOT_STARTED",
-     "evidence": "mql5/economic_calendar_export.mq5 يدعم النافذة والأدوات — الملف الحالي 90 يوماً وUSD فقط"
+     "status": "COMPLETED",
+     "evidence": "EA أُعيد ضبطه: InpDaysBack=365 · 8 عملات — deep import نجح: 12,613 صف (892 حدثاً فريداً) المدى 2025-11-21→2027-01-21 · مزامنة كاملة للقاعدة + sync تلقائي من Common/Files مع قارئ متسامح الترميز"
     },
     {
      "id": "T16.5",
@@ -840,8 +840,8 @@
     {
      "id": "T16.7",
      "title": "إعادة بناء dataset بالميزات الإخبارية (feature_schema_hash جديد تلقائياً) + مقارنة ML قبل/بعد على نفس split — الحكم يبقى PF خارج العينة",
-     "status": "COMPLETED",
-     "evidence": "ds_87e330fa: ML test 0.5588 < baseline 0.6026 — 7/7 تحت baseline · تنبيه موثق: عمق التقويم 90يوم فقط — القياس العادل بعد T16.4"
+     "status": "IN_PROGRESS",
+     "evidence": "أعيد فتحه: خلل في الباني (الميزات الجديدة لم تكن تُخزَّن + تصفية الحثثية) — dataset صحيح ds_bf6bab9b (28 ميزة فعلياً، تغطية تقويم 100%) بانتظار إذن إعادة التدريب"
     }
    ]
   }
